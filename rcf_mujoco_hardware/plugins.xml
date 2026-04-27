@@ -1,0 +1,9 @@
+<library path="rcf_mujoco_hardware">
+  <class name="rcf_mujoco_hardware/RcfMujocoHardware"
+    type="rcf_mujoco_hardware::RcfMujocoHardware"
+    base_class_type="hardware_interface::SystemInterface">
+    <description>
+      The rcf mujoco hardware interface-type.
+    </description>
+  </class>
+</library>
