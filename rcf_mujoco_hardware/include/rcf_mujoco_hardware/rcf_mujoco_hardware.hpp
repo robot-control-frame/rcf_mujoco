@@ -31,9 +31,20 @@
 #include "hardware_interface/types/hardware_interface_return_values.hpp"
 #include "transmission_interface/transmission.hpp"
 
+// mujoco
+#include <mujoco/mujoco.h>
+
+#include "array_safety.h"
+#include "glfw_adapter.h"               // for mj::GlfwAdapter
+#include "simulate.h"                   // must be on your include path, handled by CMake
+const double syncMisalign = 0.1;        // maximum mis-alignment before re-sync (simulation seconds)
+const double simRefreshFraction = 0.7;  // fraction of refresh available for simulation
+const int kErrorLength = 1024;          // load error string length
+
 namespace rcf_mujoco_hardware {
 class RcfMujocoHardware : public hardware_interface::SystemInterface {
  public:
+  ~RcfMujocoHardware() override;
   hardware_interface::CallbackReturn on_init(
       const hardware_interface::HardwareComponentInterfaceParams& params) override;
 
@@ -64,6 +75,11 @@ class RcfMujocoHardware : public hardware_interface::SystemInterface {
   rclcpp::Clock::SharedPtr get_clock() const override { return clock_; }
 
  private:
+  mjModel* load_model(const char* file);
+  const char* diverged(int disableflags, const mjData* d);
+  void mujoco_init(const char* filename);
+  void physics_update();
+
   // set hardware interface
   bool setup_motors(YAML::Node& hw_config);
   bool setup_imus(YAML::Node& hw_config);
@@ -77,6 +93,23 @@ class RcfMujocoHardware : public hardware_interface::SystemInterface {
   // Objects for logging
   std::shared_ptr<rclcpp::Logger> logger_;
   rclcpp::Clock::SharedPtr clock_;
+
+  // mujoco
+  std::chrono::time_point<mujoco::Simulate::Clock> syncCPU_;
+  mjtNum syncSim_ = 0;
+  std::thread render_thread_;
+  std::unique_ptr<mujoco::Simulate> sim_;
+  mjvCamera cam;
+  mjvOption opt;
+  mjvPerturb pert;
+  mjvScene scn;
+  mjModel* m = nullptr;
+  mjData* d = nullptr;
+  std::string model_file_;
+
+  // Threads for rendering physics, the UI simulation, and the ROS node
+  std::thread physics_thread_;
+  std::thread ui_thread_;
 };
 
 }  // namespace rcf_mujoco_hardware
