@@ -44,7 +44,6 @@ struct ImuData {
   double angular_vel_cov[9];
   double linear_accel[3];
   double linear_accel_cov[9];
-  double rpy[3];
   int quat_id{-1};
   int gyro_id{-1};
   int accel_id{-1};

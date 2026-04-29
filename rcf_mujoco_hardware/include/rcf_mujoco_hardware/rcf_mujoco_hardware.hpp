@@ -30,13 +30,10 @@
 #include "hardware_interface/handle.hpp"
 #include "hardware_interface/system_interface.hpp"
 #include "hardware_interface/types/hardware_interface_return_values.hpp"
-#include "transmission_interface/transmission.hpp"
 
 // mujoco
 #include <mujoco/mujoco.h>
 
-#include "array_safety.h"
-#include "glfw_adapter.h"               // for mj::GlfwAdapter
 #include "simulate.h"                   // must be on your include path, handled by CMake
 const double syncMisalign = 0.1;        // maximum mis-alignment before re-sync (simulation seconds)
 const double simRefreshFraction = 0.7;  // fraction of refresh available for simulation
@@ -94,7 +91,7 @@ class RcfMujocoHardware : public hardware_interface::SystemInterface {
   bool setup_imus(YAML::Node& sensors_config);
   bool setup_ft_sensors(YAML::Node& sensors_config);
   bool setup_rendering(YAML::Node& mujoco_setup_config);
-  void init_dynamic_actuator_state_msg();
+  void stop_ui_thread();
 
   // Objects for logging
   std::shared_ptr<rclcpp::Logger> logger_;

@@ -12,6 +12,8 @@
 #include <string>
 #include <vector>
 
+#include "array_safety.h"
+#include "glfw_adapter.h"
 namespace rcf_mujoco_hardware {
 hardware_interface::CallbackReturn RcfMujocoHardware::on_init(
     const hardware_interface::HardwareComponentInterfaceParams& params) {
@@ -184,7 +186,7 @@ hardware_interface::CallbackReturn RcfMujocoHardware::on_deactivate(const rclcpp
   // BEGIN: This part here is for exemplary purposes - Please do not copy to your production code
   RCLCPP_INFO(get_logger(), "RcfMujocoHardware::on_deactivate.");
   // END: This part here is for exemplary purposes - Please do not copy to your production code
-
+  stop_ui_thread();
   return hardware_interface::CallbackReturn::SUCCESS;
 }
 
@@ -214,6 +216,31 @@ hardware_interface::return_type RcfMujocoHardware::read(const rclcpp::Time& time
     }
     dynamic_actuator_state_msg_.header.stamp = time;
     realtime_dynamic_actuator_state_publisher_->try_publish(dynamic_actuator_state_msg_);
+
+    // 调整IMU quat 顺序，handle 是xyzw, mujoco 是 wxyz
+    for (auto& imu : imus_) {
+      imu->orientation[0] = d->sensordata[imu->quat_adr + 1];
+      imu->orientation[1] = d->sensordata[imu->quat_adr + 2];
+      imu->orientation[2] = d->sensordata[imu->quat_adr + 3];
+      imu->orientation[3] = d->sensordata[imu->quat_adr];
+
+      imu->angular_vel[0] = d->sensordata[imu->gyro_adr];
+      imu->angular_vel[1] = d->sensordata[imu->gyro_adr + 1];
+      imu->angular_vel[2] = d->sensordata[imu->gyro_adr + 2];
+
+      imu->linear_accel[0] = d->sensordata[imu->accel_adr];
+      imu->linear_accel[1] = d->sensordata[imu->accel_adr + 1];
+      imu->linear_accel[2] = d->sensordata[imu->accel_adr + 2];
+    }
+
+    for (auto& ft : fts_) {
+      ft->force[0] = -d->sensordata[ft->force_adr];
+      ft->force[1] = -d->sensordata[ft->force_adr + 1];
+      ft->force[2] = -d->sensordata[ft->force_adr + 2];
+      ft->torque[0] = -d->sensordata[ft->torque_adr];
+      ft->torque[1] = -d->sensordata[ft->torque_adr + 1];
+      ft->torque[2] = -d->sensordata[ft->torque_adr + 2];
+    }
   }
 
   return hardware_interface::return_type::OK;
@@ -762,10 +789,18 @@ void RcfMujocoHardware::print_force_torque_info() {
 }
 void RcfMujocoHardware::print_gps_info() {}
 
-RcfMujocoHardware::~RcfMujocoHardware() {
+void RcfMujocoHardware::stop_ui_thread() {
+  if (sim_) {
+    // Use the atomic exit flag to ask MuJoCo UI loop to stop.
+    sim_->exitrequest.store(1);
+  }
   if (ui_thread_.joinable()) {
     ui_thread_.join();
   }
+}
+
+RcfMujocoHardware::~RcfMujocoHardware() {
+  stop_ui_thread();
 }
 }  // namespace rcf_mujoco_hardware
 
