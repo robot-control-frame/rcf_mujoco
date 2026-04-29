@@ -112,9 +112,13 @@ hardware_interface::CallbackReturn RcfMujocoHardware::on_init(
   clock_publisher_ = get_node()->create_publisher<rosgraph_msgs::msg::Clock>("/clock", 1);
 
   physics_thread_ = std::thread([this]() {
+    const auto period = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+        std::chrono::duration<double>(time_step_));
+    auto next_tick = std::chrono::steady_clock::now() + period;
     while (rclcpp::ok()) {
       physics_update();
-      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      std::this_thread::sleep_until(next_tick);
+      next_tick += period;
     }
   });
   return hardware_interface::CallbackReturn::SUCCESS;
