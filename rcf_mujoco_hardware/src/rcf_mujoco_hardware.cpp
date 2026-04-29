@@ -12,8 +12,6 @@
 #include <string>
 #include <vector>
 
-#include "rcf_transmission_interface/rcf_simple_transmission_loader.hpp"
-
 namespace rcf_mujoco_hardware {
 hardware_interface::CallbackReturn RcfMujocoHardware::on_init(
     const hardware_interface::HardwareComponentInterfaceParams& params) {
@@ -91,6 +89,21 @@ hardware_interface::CallbackReturn RcfMujocoHardware::on_init(
     return hardware_interface::CallbackReturn::ERROR;
   }
 
+  if (!setup_imus(mujoco_setup_config)) {
+    RCLCPP_ERROR(get_logger(), "setup_imus failed.");
+    return hardware_interface::CallbackReturn::ERROR;
+  }
+
+  if (!setup_ft_sensors(mujoco_setup_config)) {
+    RCLCPP_ERROR(get_logger(), "setup_ft_sensors failed.");
+    return hardware_interface::CallbackReturn::ERROR;
+  }
+
+  dynamic_actuator_state_publisher_ =
+      get_node()->create_publisher<control_msgs::msg::DynamicJointState>(get_name() + "/actuator_states", 100);
+  realtime_dynamic_actuator_state_publisher_ =
+      std::make_shared<realtime_tools::RealtimePublisher<control_msgs::msg::DynamicJointState>>(
+          dynamic_actuator_state_publisher_);
   return hardware_interface::CallbackReturn::SUCCESS;
 }
 
@@ -103,20 +116,65 @@ hardware_interface::CallbackReturn RcfMujocoHardware::on_configure(const rclcpp_
 std::vector<hardware_interface::StateInterface> RcfMujocoHardware::export_state_interfaces() {
   RCLCPP_INFO(get_logger(), "RcfMujocoHardware::export_state_interfaces");
   std::vector<hardware_interface::StateInterface> state_interfaces;
+
+  for (const auto& joint : joints_) {
+    state_interfaces.emplace_back(hardware_interface::StateInterface(joint->name, "position", &joint->position));
+    state_interfaces.emplace_back(hardware_interface::StateInterface(joint->name, "velocity", &joint->velocity));
+    state_interfaces.emplace_back(hardware_interface::StateInterface(joint->name, "effort", &joint->effort));
+  }
+
+  for (const auto& imu : imus_) {
+    state_interfaces.emplace_back(hardware_interface::StateInterface(imu->name, "orientation.x", &imu->orientation[0]));
+    state_interfaces.emplace_back(hardware_interface::StateInterface(imu->name, "orientation.y", &imu->orientation[1]));
+    state_interfaces.emplace_back(hardware_interface::StateInterface(imu->name, "orientation.z", &imu->orientation[2]));
+    state_interfaces.emplace_back(hardware_interface::StateInterface(imu->name, "orientation.w", &imu->orientation[3]));
+    state_interfaces.emplace_back(
+        hardware_interface::StateInterface(imu->name, "angular_velocity.x", &imu->angular_vel[0]));
+    state_interfaces.emplace_back(
+        hardware_interface::StateInterface(imu->name, "angular_velocity.y", &imu->angular_vel[1]));
+    state_interfaces.emplace_back(
+        hardware_interface::StateInterface(imu->name, "angular_velocity.z", &imu->angular_vel[2]));
+    state_interfaces.emplace_back(
+        hardware_interface::StateInterface(imu->name, "linear_acceleration.x", &imu->linear_accel[0]));
+    state_interfaces.emplace_back(
+        hardware_interface::StateInterface(imu->name, "linear_acceleration.y", &imu->linear_accel[1]));
+    state_interfaces.emplace_back(
+        hardware_interface::StateInterface(imu->name, "linear_acceleration.z", &imu->linear_accel[2]));
+  }
+
+  for (const auto& ft : fts_) {
+    state_interfaces.emplace_back(hardware_interface::StateInterface(ft->name, "force.x", &ft->force[0]));
+    state_interfaces.emplace_back(hardware_interface::StateInterface(ft->name, "force.y", &ft->force[1]));
+    state_interfaces.emplace_back(hardware_interface::StateInterface(ft->name, "force.z", &ft->force[2]));
+    state_interfaces.emplace_back(hardware_interface::StateInterface(ft->name, "torque.x", &ft->torque[0]));
+    state_interfaces.emplace_back(hardware_interface::StateInterface(ft->name, "torque.y", &ft->torque[1]));
+    state_interfaces.emplace_back(hardware_interface::StateInterface(ft->name, "torque.z", &ft->torque[2]));
+  }
   return state_interfaces;
 }
 
 std::vector<hardware_interface::CommandInterface> RcfMujocoHardware::export_command_interfaces() {
   RCLCPP_INFO(get_logger(), "RcfMujocoHardware::export_command_interfaces");
   std::vector<hardware_interface::CommandInterface> command_interfaces;
-
+  for (const auto& joint : joints_) {
+    command_interfaces.emplace_back(
+        hardware_interface::CommandInterface(joint->name, "control_mode", &joint->control_mode));
+    command_interfaces.emplace_back(
+        hardware_interface::CommandInterface(joint->name, "cmd_position", &joint->position_command));
+    command_interfaces.emplace_back(
+        hardware_interface::CommandInterface(joint->name, "cmd_velocity", &joint->velocity_command));
+    command_interfaces.emplace_back(
+        hardware_interface::CommandInterface(joint->name, "cmd_effort", &joint->effort_command));
+    command_interfaces.emplace_back(hardware_interface::CommandInterface(joint->name, "cmd_v1", &joint->v1));
+    command_interfaces.emplace_back(hardware_interface::CommandInterface(joint->name, "cmd_v2", &joint->v2));
+    command_interfaces.emplace_back(hardware_interface::CommandInterface(joint->name, "cmd_v3", &joint->v3));
+  }
   return command_interfaces;
 }
 
 hardware_interface::CallbackReturn RcfMujocoHardware::on_activate(const rclcpp_lifecycle::State& /*previous_state*/) {
   // BEGIN: This part here is for exemplary purposes - Please do not copy to your production code
   RCLCPP_INFO(get_logger(), "RcfMujocoHardware::on_activate.");
-  // init_dynamic_actuator_state_msg();
   return hardware_interface::CallbackReturn::SUCCESS;
 }
 
@@ -129,7 +187,6 @@ hardware_interface::CallbackReturn RcfMujocoHardware::on_deactivate(const rclcpp
 }
 
 hardware_interface::return_type RcfMujocoHardware::read(const rclcpp::Time& time, const rclcpp::Duration& /*period*/) {
-  // RCLCPP_INFO(get_logger(), "RcfMujocoHardware::read");
   physics_update();
 
   {
@@ -154,7 +211,7 @@ hardware_interface::return_type RcfMujocoHardware::read(const rclcpp::Time& time
       dynamic_actuator_state_msg_.interface_values[i].values[9] = joints_[i]->v3;
     }
     dynamic_actuator_state_msg_.header.stamp = time;
-    // realtime_dynamic_actuator_state_publisher_->try_publish(dynamic_actuator_state_msg_);
+    realtime_dynamic_actuator_state_publisher_->try_publish(dynamic_actuator_state_msg_);
   }
 
   return hardware_interface::return_type::OK;
@@ -190,8 +247,7 @@ hardware_interface::return_type RcfMujocoHardware::write(const rclcpp::Time& /*t
       joint->vel_error = joint->velocity_command - joint->velocity;
       d->ctrl[joint->actuator_id] = joint->pos_error * joint->v1 + joint->vel_error * joint->v2 + joint->effort_command;
     } else {
-      RCLCPP_INFO(get_logger(), "RcfMujocoHardware::write, joint: %s, else case: %f", joint->name.c_str(),
-                  joint->control_mode);
+      RCLCPP_ERROR(get_logger(), "Unsupported control mode: %f, joint: %s", joint->control_mode, joint->name.c_str());
       joint->last_control_mode = joint->control_mode;
       d->ctrl[joint->actuator_id] = 0;
     }
@@ -554,8 +610,107 @@ bool RcfMujocoHardware::setup_joints_pid(YAML::Node& mujoco_setup_config) {
   }
   return true;
 }
-bool RcfMujocoHardware::setup_imus(YAML::Node& hw_config) { return true; }
+bool RcfMujocoHardware::setup_imus(YAML::Node& sensors_config) {
+  try {
+    auto imus_data = sensors_config["sensors"]["imus"];
+    n_imu_ = imus_data.size();
 
+    for (auto imu : imus_data) {
+      std::string name = imu.first.as<std::string>();
+      YAML::Node imu_config = imu.second;
+
+      auto data = std::make_unique<ImuData>();
+      data->name = name;
+
+      if (imu_config["framequat"].IsNull() or !imu_config["framequat"].IsDefined()) {
+        RCLCPP_ERROR(get_logger(), "Imu %s framequat is null or not defined.", data->name.c_str());
+        return false;
+      }
+
+      if (imu_config["gyro"].IsNull() or !imu_config["gyro"].IsDefined()) {
+        RCLCPP_ERROR(get_logger(), "Imu %s gyro is null or not defined.", data->name.c_str());
+        return false;
+      }
+
+      if (imu_config["accelerometer"].IsNull() or !imu_config["accelerometer"].IsDefined()) {
+        RCLCPP_ERROR(get_logger(), "Imu %s accelerometer is null or not defined.", data->name.c_str());
+        return false;
+      }
+      data->framequat_name = imu_config["framequat"].as<std::string>();
+      data->gyro_name = imu_config["gyro"].as<std::string>();
+      data->accele_name = imu_config["accelerometer"].as<std::string>();
+
+      data->quat_id = mj_name2id(m, mjOBJ_SENSOR, data->framequat_name.c_str());
+      data->gyro_id = mj_name2id(m, mjOBJ_SENSOR, data->gyro_name.c_str());
+      data->accel_id = mj_name2id(m, mjOBJ_SENSOR, data->accele_name.c_str());
+      data->quat_adr = m->sensor_adr[data->quat_id];
+      data->gyro_adr = m->sensor_adr[data->gyro_id];
+      data->accel_adr = m->sensor_adr[data->accel_id];
+
+      if (data->quat_id < 0) {
+        RCLCPP_ERROR(get_logger(), "Imu %s sensor quat_id is negative.", data->name.c_str());
+        return false;
+      }
+      if (data->gyro_id < 0) {
+        RCLCPP_ERROR(get_logger(), "Imu %s sensor gyro_id is negative.", data->name.c_str());
+        return false;
+      }
+      if (data->accel_id < 0) {
+        RCLCPP_ERROR(get_logger(), "Imu %s sensor accel_id is negative.", data->name.c_str());
+        return false;
+      }
+
+      imus_.push_back(std::move(data));
+    }
+
+    return true;
+  } catch (const std::exception& e) {
+    RCLCPP_ERROR(get_logger(), "setup_imus error: %s", e.what());
+    return false;
+  }
+  return true;
+}
+
+bool RcfMujocoHardware::setup_ft_sensors(YAML::Node& sensors_config) {
+  try {
+    auto force_torque_data = sensors_config["sensors"]["force_torque_sensors"];
+    n_force_torque_ = force_torque_data.size();
+
+    for (auto force_torque : force_torque_data) {
+      std::string name = force_torque.first.as<std::string>();
+      YAML::Node force_torque_config = force_torque.second;
+      auto data = std::make_unique<ForceTorqueData>();
+      data->name = name;
+
+      if (force_torque_config["force"].IsNull() or !force_torque_config["force"].IsDefined()) {
+        RCLCPP_ERROR(get_logger(), "ForceTorque %s force is null or not defined.", data->name.c_str());
+        return false;
+      }
+
+      if (force_torque_config["torque"].IsNull() or !force_torque_config["torque"].IsDefined()) {
+        RCLCPP_ERROR(get_logger(), "ForceTorque %s torque is null or not defined.", data->name.c_str());
+        return false;
+      }
+
+      data->force_name = force_torque_config["force"].as<std::string>();
+      data->torque_name = force_torque_config["torque"].as<std::string>();
+
+      data->force_id = mj_name2id(m, mjOBJ_SENSOR, data->force_name.c_str());
+      data->torque_id = mj_name2id(m, mjOBJ_SENSOR, data->torque_name.c_str());
+
+      data->force_adr = m->sensor_adr[data->force_id];
+      data->torque_adr = m->sensor_adr[data->torque_id];
+
+      fts_.push_back(std::move(data));
+    }
+
+    return true;
+  } catch (const std::exception& e) {
+    RCLCPP_ERROR(get_logger(), "setup_ft_sensors error: %s", e.what());
+    return false;
+  }
+  return true;
+}
 RcfMujocoHardware::~RcfMujocoHardware() {
   if (ui_thread_.joinable()) {
     ui_thread_.join();

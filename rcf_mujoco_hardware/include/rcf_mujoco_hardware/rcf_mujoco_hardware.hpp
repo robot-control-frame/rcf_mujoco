@@ -82,12 +82,11 @@ class RcfMujocoHardware : public hardware_interface::SystemInterface {
   void physics_update();
 
   // set hardware interface
-  bool setup_motors(YAML::Node& hw_config);
+  bool setup_motors(YAML::Node& transmissions_config);
   bool setup_joint_limits(YAML::Node& transmissions_config);
   bool setup_joints_pid(YAML::Node& mujoco_setup_config);
-  bool setup_imus(YAML::Node& hw_config);
-  bool setup_ft_sensors(YAML::Node& hw_config);
-  bool setup_check_timeout(YAML::Node& hw_config);
+  bool setup_imus(YAML::Node& sensors_config);
+  bool setup_ft_sensors(YAML::Node& sensors_config);
   bool setup_rendering(YAML::Node& mujoco_setup_config);
   void init_dynamic_actuator_state_msg();
 
