@@ -27,15 +27,17 @@ hardware_interface::CallbackReturn RcfMujocoHardware::on_init(
   mjv_defaultOption(&opt);
   mjv_defaultPerturb(&pert);
 
-  YAML::Node mujoco_setup_config, transmissions_config;
+  YAML::Node mujoco_setup_config, transmissions_config, sensors_config;
   try {
     std::string mujoco_setup_config_path_ = info_.hardware_parameters["mujoco_setup_config_path"];
     RCLCPP_INFO(get_logger(), "mujoco_setup_config_path: %s", mujoco_setup_config_path_.c_str());
     std::string transmissions_config_path_ = info_.hardware_parameters["transmissions_config_path"];
     RCLCPP_INFO(get_logger(), "transmissions_config_path: %s", transmissions_config_path_.c_str());
-
+    std::string sensors_config_path_ = info_.hardware_parameters["sensors_config_path"];
+    RCLCPP_INFO(get_logger(), "sensors_config_path: %s", sensors_config_path_.c_str());
     mujoco_setup_config = YAML::LoadFile(mujoco_setup_config_path_);
     transmissions_config = YAML::LoadFile(transmissions_config_path_);
+    sensors_config = YAML::LoadFile(sensors_config_path_);
     std::string pkg = mujoco_setup_config["model"]["pkg"].as<std::string>();
     std::string file = mujoco_setup_config["model"]["file"].as<std::string>();
     model_file_ = ament_index_cpp::get_package_share_directory(pkg) + "/" + file;
@@ -89,16 +91,16 @@ hardware_interface::CallbackReturn RcfMujocoHardware::on_init(
     return hardware_interface::CallbackReturn::ERROR;
   }
 
-  if (!setup_imus(mujoco_setup_config)) {
+  if (!setup_imus(sensors_config)) {
     RCLCPP_ERROR(get_logger(), "setup_imus failed.");
     return hardware_interface::CallbackReturn::ERROR;
   }
 
-  if (!setup_ft_sensors(mujoco_setup_config)) {
+  if (!setup_ft_sensors(sensors_config)) {
     RCLCPP_ERROR(get_logger(), "setup_ft_sensors failed.");
     return hardware_interface::CallbackReturn::ERROR;
   }
-
+  print_device_info();
   dynamic_actuator_state_publisher_ =
       get_node()->create_publisher<control_msgs::msg::DynamicJointState>(get_name() + "/actuator_states", 100);
   realtime_dynamic_actuator_state_publisher_ =
@@ -458,8 +460,6 @@ bool RcfMujocoHardware::setup_motors(YAML::Node& transmissions_config) {
       data->jnt_qposadr = m->jnt_qposadr[data->joint_id];
       data->jnt_dofadr = m->jnt_dofadr[data->joint_id];
       data->name = joint_name;
-      RCLCPP_INFO(get_logger(), "RcfMujocoHardware::setup_motors, joint: %s, data->name: %s", joint_name.c_str(),
-                  data->name.c_str());
       joints_.push_back(std::move(data));
     }
 
@@ -554,6 +554,11 @@ bool RcfMujocoHardware::setup_joint_limits(YAML::Node& transmissions_config) {
           limit, &(joint_data_iter->get()->position), &(joint_data_iter->get()->velocity),
           &(joint_data_iter->get()->effort), &(joint_data_iter->get()->position_command),
           &(joint_data_iter->get()->velocity_command), &(joint_data_iter->get()->effort_command));
+
+      joint_data_iter->get()->limit_lower = limit.min_position;
+      joint_data_iter->get()->limit_upper = limit.max_position;
+      joint_data_iter->get()->limit_velocity = limit.max_velocity;
+      joint_data_iter->get()->limit_effort = limit.max_effort;
       joint_limits_.push_back(joint_limits);
     }
   } catch (const std::exception& e) {
@@ -711,6 +716,52 @@ bool RcfMujocoHardware::setup_ft_sensors(YAML::Node& sensors_config) {
   }
   return true;
 }
+
+void RcfMujocoHardware::print_device_info() {
+  std::cout << std::setw(60) << std::left
+            << "================================= Mujoco Device Info "
+               "================================="
+            << std::endl;
+  std::cout << "TIME STEP: " << time_step_ << "s" << std::endl;
+
+  print_joint_info();
+  print_imu_info();
+  print_force_torque_info();
+  print_gps_info();
+  std::cout << std::setw(60) << std::left
+            << "==============================================================="
+               "======================="
+            << std::endl;
+  return;
+}
+
+void RcfMujocoHardware::print_joint_info() {
+  std::cout << "------------------------------- JOINTS size:: " << joints_.size() << "-------------------------------"
+            << std::endl;
+  for (auto& item : joints_) {
+    std::cout << item->name << " , Limit[lower: " << item->limit_lower << ",upper: " << item->limit_upper
+              << ", velocity: " << item->limit_velocity << ", effort: " << item->limit_effort << "]" << std::endl;
+  }
+}
+void RcfMujocoHardware::print_imu_info() {
+  std::cout << std::left << "------------------------------------- IMUs size:: " << imus_.size()
+            << "-------------------------------------" << std::endl;
+  for (auto& item : imus_) {
+    std::cout << item->name << ", framequat: " << item->framequat_name << ", gyro: " << item->gyro_name
+              << ", accele: " << item->accele_name << std::endl;
+  }
+  return;
+}
+void RcfMujocoHardware::print_force_torque_info() {
+  std::cout << std::left << "------------------------------ Force Torque Sensors size: " << fts_.size()
+            << "------------------------------" << std::endl;
+  for (auto& item : fts_) {
+    std::cout << item->name << ", force: " << item->force_name << ", torque: " << item->torque_name << std::endl;
+  }
+  return;
+}
+void RcfMujocoHardware::print_gps_info() {}
+
 RcfMujocoHardware::~RcfMujocoHardware() {
   if (ui_thread_.joinable()) {
     ui_thread_.join();

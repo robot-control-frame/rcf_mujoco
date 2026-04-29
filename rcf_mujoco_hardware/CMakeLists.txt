@@ -20,6 +20,7 @@ set(THIS_PACKAGE_INCLUDE_DEPENDS
     yaml-cpp
     realtime_tools
     control_msgs
+    control_toolbox
     mujoco_ros2_control)
 
 find_package(mujoco_vendor REQUIRED)
@@ -48,9 +49,14 @@ set(MUJOCO_INSTALL_SIMULATE_DIR "${MUJOCO_SIMULATE_DIR}")
 add_library(rcf_mujoco_hardware SHARED src/rcf_mujoco_hardware.cpp)
 target_link_libraries(
   ${PROJECT_NAME}
-  PUBLIC rclcpp::rclcpp yaml-cpp::yaml-cpp realtime_tools::realtime_tools
-         rcf_joint_limits_interface::rcf_joint_limits_interface mujoco::mujoco
-         glfw mujoco_ros2_control::mujoco_ros2_control)
+  PUBLIC rclcpp::rclcpp
+         yaml-cpp::yaml-cpp
+         realtime_tools::realtime_tools
+         rcf_joint_limits_interface::rcf_joint_limits_interface
+         mujoco::mujoco
+         glfw
+         control_toolbox::control_toolbox
+         mujoco_ros2_control::mujoco_ros2_control)
 target_include_directories(
   rcf_mujoco_hardware PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
                              $<INSTALL_INTERFACE:include/rcf_mujoco_hardware>)

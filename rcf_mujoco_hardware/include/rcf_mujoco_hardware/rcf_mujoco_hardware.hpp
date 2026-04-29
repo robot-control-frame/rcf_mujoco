@@ -76,6 +76,12 @@ class RcfMujocoHardware : public hardware_interface::SystemInterface {
   rclcpp::Clock::SharedPtr get_clock() const override { return clock_; }
 
  private:
+  void print_device_info();
+  void print_joint_info();
+  void print_imu_info();
+  void print_force_torque_info();
+  void print_gps_info();
+
   mjModel* load_model(const char* file);
   const char* diverged(int disableflags, const mjData* d);
   void mujoco_init(const char* filename);
