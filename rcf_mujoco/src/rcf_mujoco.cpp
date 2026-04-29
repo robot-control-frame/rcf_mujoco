@@ -40,7 +40,7 @@ int main(int argc, char* argv[]) {
   auto cm = std::make_shared<controller_manager::ControllerManager>(executor, manager_node_name, "", cm_node_options);
 
   const bool use_sim_time = cm->get_parameter_or("use_sim_time", false);
-
+  RCLCPP_INFO(cm->get_logger(), "use_sim_time is %s", use_sim_time ? "true" : "false");
   RCLCPP_INFO(cm->get_logger(), "update rate is %d Hz", cm->get_update_rate());
   const bool manage_overruns = cm->get_parameter_or<bool>("overruns.manage", true);
   RCLCPP_INFO(cm->get_logger(), "Overruns handling is : %s", manage_overruns ? "enabled" : "disabled");

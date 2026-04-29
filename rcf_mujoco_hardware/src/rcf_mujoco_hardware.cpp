@@ -108,6 +108,15 @@ hardware_interface::CallbackReturn RcfMujocoHardware::on_init(
   realtime_dynamic_actuator_state_publisher_ =
       std::make_shared<realtime_tools::RealtimePublisher<control_msgs::msg::DynamicJointState>>(
           dynamic_actuator_state_publisher_);
+
+  clock_publisher_ = get_node()->create_publisher<rosgraph_msgs::msg::Clock>("/clock", 1);
+
+  physics_thread_ = std::thread([this]() {
+    while (rclcpp::ok()) {
+      physics_update();
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  });
   return hardware_interface::CallbackReturn::SUCCESS;
 }
 
@@ -191,7 +200,7 @@ hardware_interface::CallbackReturn RcfMujocoHardware::on_deactivate(const rclcpp
 }
 
 hardware_interface::return_type RcfMujocoHardware::read(const rclcpp::Time& time, const rclcpp::Duration& /*period*/) {
-  physics_update();
+  // physics_update();
 
   {
     const std::unique_lock<std::recursive_mutex> lock(sim_->mtx);
@@ -447,10 +456,20 @@ void RcfMujocoHardware::physics_update() {
     if (stepped) {
       sim_->AddToHistory();
     }
+
+    auto sim_time = d->time;
+    int32_t sim_time_sec = static_cast<int32_t>(std::floor(sim_time));
+    uint32_t sim_time_nanosec = static_cast<uint32_t>((sim_time - sim_time_sec) * 1e9);
+    rclcpp::Time sim_time_ros(sim_time_sec, sim_time_nanosec, RCL_ROS_TIME);
+
+    rosgraph_msgs::msg::Clock sim_time_msg;
+    sim_time_msg.clock = sim_time_ros;
+
+    clock_publisher_->publish(sim_time_msg);
   } else {  // paused
     // run mj_forward, to update rendering and joint sliders
     is_pause_ = true;
-    RCLCPP_INFO(get_logger(), "Pause, sim time: %f.", d->time);
+    RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 2000, "Pause, sim time: %f.", d->time);
     mj_forward(m, d);
     sim_->speed_changed = true;
   }
@@ -797,11 +816,12 @@ void RcfMujocoHardware::stop_ui_thread() {
   if (ui_thread_.joinable()) {
     ui_thread_.join();
   }
+  if (physics_thread_.joinable()) {
+    physics_thread_.join();
+  }
 }
 
-RcfMujocoHardware::~RcfMujocoHardware() {
-  stop_ui_thread();
-}
+RcfMujocoHardware::~RcfMujocoHardware() { stop_ui_thread(); }
 }  // namespace rcf_mujoco_hardware
 
 #include "pluginlib/class_list_macros.hpp"

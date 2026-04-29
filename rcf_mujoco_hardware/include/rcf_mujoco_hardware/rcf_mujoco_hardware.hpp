@@ -8,6 +8,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include <memory>
+#include <rosgraph_msgs/msg/clock.hpp>
 #include <string>
 #include <vector>
 
@@ -118,7 +119,6 @@ class RcfMujocoHardware : public hardware_interface::SystemInterface {
   // Threads for rendering physics, the UI simulation, and the ROS node
   std::thread physics_thread_;
   std::thread ui_thread_;
-
   double time_step_{0.0};
   bool is_pause_{false};
 
@@ -126,6 +126,7 @@ class RcfMujocoHardware : public hardware_interface::SystemInterface {
   std::shared_ptr<rclcpp::Publisher<control_msgs::msg::DynamicJointState>> dynamic_actuator_state_publisher_;
   std::shared_ptr<realtime_tools::RealtimePublisher<control_msgs::msg::DynamicJointState>>
       realtime_dynamic_actuator_state_publisher_;
+  std::shared_ptr<rclcpp::Publisher<rosgraph_msgs::msg::Clock>> clock_publisher_;
 };
 
 }  // namespace rcf_mujoco_hardware
