@@ -22,6 +22,10 @@
   <depend>realtime_tools</depend>
   <depend>control_msgs</depend>
   <depend>control_toolbox</depend>
+  <depend>mujoco_vendor</depend>
+  <depend>libglfw3-dev</depend>
+  <depend>liblodepng-dev</depend>
+  <depend>yaml-cpp</depend>
 
   <export>
     <build_type>ament_cmake</build_type>
