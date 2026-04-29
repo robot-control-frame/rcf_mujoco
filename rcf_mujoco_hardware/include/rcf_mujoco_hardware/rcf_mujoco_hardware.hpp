@@ -18,6 +18,7 @@
 #include <rcf_joint_limits_interface/rcf_joint_limits.hpp>
 #include <rcf_standard_driver_interface/rcf_standard_driver_base.hpp>
 
+#include "rcf_mujoco_hardware/type.hpp"
 // ros
 #include "rclcpp/clock.hpp"
 #include "rclcpp/logger.hpp"
@@ -82,18 +83,23 @@ class RcfMujocoHardware : public hardware_interface::SystemInterface {
 
   // set hardware interface
   bool setup_motors(YAML::Node& hw_config);
-  bool setup_imus(YAML::Node& hw_config);
-  bool setup_transmission(YAML::Node& transmissions_config);
   bool setup_joint_limits(YAML::Node& transmissions_config);
+  bool setup_joints_pid(YAML::Node& mujoco_setup_config);
+  bool setup_imus(YAML::Node& hw_config);
   bool setup_ft_sensors(YAML::Node& hw_config);
   bool setup_check_timeout(YAML::Node& hw_config);
-
+  bool setup_rendering(YAML::Node& mujoco_setup_config);
   void init_dynamic_actuator_state_msg();
 
   // Objects for logging
   std::shared_ptr<rclcpp::Logger> logger_;
   rclcpp::Clock::SharedPtr clock_;
-
+  unsigned int n_joint_, n_position_sensor_, n_imu_, n_gps_, n_force_torque_, n_camera_, n_depth_camera_;
+  std::vector<std::unique_ptr<JointData>> joints_;
+  std::vector<std::unique_ptr<ImuData>> imus_;
+  std::vector<std::unique_ptr<ForceTorqueData>> fts_;
+  std::vector<std::unique_ptr<GpsData>> gpss_;
+  std::vector<std::shared_ptr<rcf_joint_limits_interface::RcfJointLimits>> joint_limits_;
   // mujoco
   std::chrono::time_point<mujoco::Simulate::Clock> syncCPU_;
   mjtNum syncSim_ = 0;
@@ -110,6 +116,14 @@ class RcfMujocoHardware : public hardware_interface::SystemInterface {
   // Threads for rendering physics, the UI simulation, and the ROS node
   std::thread physics_thread_;
   std::thread ui_thread_;
+
+  double time_step_{0.0};
+  bool is_pause_{false};
+
+  control_msgs::msg::DynamicJointState dynamic_actuator_state_msg_;
+  std::shared_ptr<rclcpp::Publisher<control_msgs::msg::DynamicJointState>> dynamic_actuator_state_publisher_;
+  std::shared_ptr<realtime_tools::RealtimePublisher<control_msgs::msg::DynamicJointState>>
+      realtime_dynamic_actuator_state_publisher_;
 };
 
 }  // namespace rcf_mujoco_hardware

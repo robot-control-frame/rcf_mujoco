@@ -8,6 +8,7 @@
 #include <cmath>
 #include <hardware_interface/hardware_info.hpp>
 #include <memory>
+#include <rclcpp/logging.hpp>
 #include <string>
 #include <vector>
 
@@ -28,12 +29,15 @@ hardware_interface::CallbackReturn RcfMujocoHardware::on_init(
   mjv_defaultOption(&opt);
   mjv_defaultPerturb(&pert);
 
-  YAML::Node mujoco_setup_config;
+  YAML::Node mujoco_setup_config, transmissions_config;
   try {
     std::string mujoco_setup_config_path_ = info_.hardware_parameters["mujoco_setup_config_path"];
     RCLCPP_INFO(get_logger(), "mujoco_setup_config_path: %s", mujoco_setup_config_path_.c_str());
-    mujoco_setup_config = YAML::LoadFile(mujoco_setup_config_path_);
+    std::string transmissions_config_path_ = info_.hardware_parameters["transmissions_config_path"];
+    RCLCPP_INFO(get_logger(), "transmissions_config_path: %s", transmissions_config_path_.c_str());
 
+    mujoco_setup_config = YAML::LoadFile(mujoco_setup_config_path_);
+    transmissions_config = YAML::LoadFile(transmissions_config_path_);
     std::string pkg = mujoco_setup_config["model"]["pkg"].as<std::string>();
     std::string file = mujoco_setup_config["model"]["file"].as<std::string>();
     model_file_ = ament_index_cpp::get_package_share_directory(pkg) + "/" + file;
@@ -46,6 +50,7 @@ hardware_interface::CallbackReturn RcfMujocoHardware::on_init(
 
   auto sim_ready = std::make_shared<std::promise<void>>();
   std::future<void> sim_ready_future = sim_ready->get_future();
+
   ui_thread_ = std::thread([this, sim_ready]() {
     sim_ = std::make_unique<mujoco::Simulate>(std::make_unique<mujoco::GlfwAdapter>(), &cam, &opt, &pert,
                                               /* is_passive = */ false);
@@ -59,6 +64,32 @@ hardware_interface::CallbackReturn RcfMujocoHardware::on_init(
   }
 
   mujoco_init(model_file_.c_str());
+  if (!setup_rendering(mujoco_setup_config)) {
+    RCLCPP_ERROR(get_logger(), "setup_rendering failed.");
+    return hardware_interface::CallbackReturn::ERROR;
+  }
+
+  if (m) {
+    time_step_ = m->opt.timestep;  // 单位为秒
+  } else {
+    RCLCPP_ERROR(get_logger(), "mujocoInit failed.");
+    return hardware_interface::CallbackReturn::ERROR;
+  }
+
+  if (!setup_motors(transmissions_config)) {
+    RCLCPP_ERROR(get_logger(), "setup_motors failed.");
+    return hardware_interface::CallbackReturn::ERROR;
+  }
+
+  if (!setup_joint_limits(transmissions_config)) {
+    RCLCPP_ERROR(get_logger(), "setup_joint_limits failed.");
+    return hardware_interface::CallbackReturn::ERROR;
+  }
+
+  if (!setup_joints_pid(mujoco_setup_config)) {
+    RCLCPP_ERROR(get_logger(), "setup_joints_pid failed.");
+    return hardware_interface::CallbackReturn::ERROR;
+  }
 
   return hardware_interface::CallbackReturn::SUCCESS;
 }
@@ -99,10 +130,72 @@ hardware_interface::CallbackReturn RcfMujocoHardware::on_deactivate(const rclcpp
 
 hardware_interface::return_type RcfMujocoHardware::read(const rclcpp::Time& time, const rclcpp::Duration& /*period*/) {
   // RCLCPP_INFO(get_logger(), "RcfMujocoHardware::read");
+  physics_update();
+
+  {
+    const std::unique_lock<std::recursive_mutex> lock(sim_->mtx);
+    for (auto& joint : joints_) {
+      joint->control_mode = rcf_hardware_interface::ControlModes::BEGIN;
+      joint->position = d->qpos[joint->jnt_qposadr];
+      joint->velocity = d->qvel[joint->jnt_dofadr];
+      joint->effort = d->qfrc_actuator[joint->jnt_dofadr];
+    }
+
+    for (size_t i = 0; i < joints_.size(); i++) {
+      dynamic_actuator_state_msg_.interface_values[i].values[0] = joints_[i]->position;
+      dynamic_actuator_state_msg_.interface_values[i].values[1] = joints_[i]->velocity;
+      dynamic_actuator_state_msg_.interface_values[i].values[2] = joints_[i]->effort;
+      dynamic_actuator_state_msg_.interface_values[i].values[3] = joints_[i]->control_mode;
+      dynamic_actuator_state_msg_.interface_values[i].values[4] = joints_[i]->position_command;
+      dynamic_actuator_state_msg_.interface_values[i].values[5] = joints_[i]->velocity_command;
+      dynamic_actuator_state_msg_.interface_values[i].values[6] = joints_[i]->effort_command;
+      dynamic_actuator_state_msg_.interface_values[i].values[7] = joints_[i]->v1;
+      dynamic_actuator_state_msg_.interface_values[i].values[8] = joints_[i]->v2;
+      dynamic_actuator_state_msg_.interface_values[i].values[9] = joints_[i]->v3;
+    }
+    dynamic_actuator_state_msg_.header.stamp = time;
+    // realtime_dynamic_actuator_state_publisher_->try_publish(dynamic_actuator_state_msg_);
+  }
+
   return hardware_interface::return_type::OK;
 }
 
 hardware_interface::return_type RcfMujocoHardware::write(const rclcpp::Time& /*time*/, const rclcpp::Duration& period) {
+  const std::unique_lock<std::recursive_mutex> lock(sim_->mtx);
+  for (auto& joint : joints_) {
+    if (joint->control_mode == rcf_hardware_interface::ControlModes::BEGIN) {
+      if (joint->last_control_mode != rcf_hardware_interface::ControlModes::BEGIN) {
+        joint->keep_position_command = joint->position;
+      }
+      joint->last_control_mode = rcf_hardware_interface::ControlModes::BEGIN;
+      joint->pos_error = joint->keep_position_command - joint->position;
+      double commanded_effort = joint->pos_control_pid_->compute_command(joint->pos_error, period.seconds());
+      d->ctrl[joint->actuator_id] = commanded_effort;
+    } else if (joint->control_mode == rcf_hardware_interface::ControlModes::MODE_POSITION) {
+      joint->last_control_mode = rcf_hardware_interface::ControlModes::MODE_POSITION;
+      joint->pos_error = joint->position_command - joint->position;
+      double commanded_effort = joint->pos_control_pid_->compute_command(joint->pos_error, period.seconds());
+      d->ctrl[joint->actuator_id] = commanded_effort;
+    } else if (joint->control_mode == rcf_hardware_interface::ControlModes::MODE_VELOCITY) {
+      joint->last_control_mode = rcf_hardware_interface::ControlModes::MODE_VELOCITY;
+      joint->vel_error = joint->velocity_command - joint->velocity;
+      double commanded_effort = joint->vel_control_pid_->compute_command(joint->vel_error, period.seconds());
+      d->ctrl[joint->actuator_id] = commanded_effort;
+    } else if (joint->control_mode == rcf_hardware_interface::ControlModes::MODE_EFFORT) {
+      joint->last_control_mode = rcf_hardware_interface::ControlModes::MODE_EFFORT;
+      d->ctrl[joint->actuator_id] = joint->effort_command;
+    } else if (joint->control_mode == rcf_hardware_interface::ControlModes::MODE_PVT) {
+      joint->last_control_mode = rcf_hardware_interface::ControlModes::MODE_PVT;
+      joint->pos_error = joint->position_command - joint->position;
+      joint->vel_error = joint->velocity_command - joint->velocity;
+      d->ctrl[joint->actuator_id] = joint->pos_error * joint->v1 + joint->vel_error * joint->v2 + joint->effort_command;
+    } else {
+      RCLCPP_INFO(get_logger(), "RcfMujocoHardware::write, joint: %s, else case: %f", joint->name.c_str(),
+                  joint->control_mode);
+      joint->last_control_mode = joint->control_mode;
+      d->ctrl[joint->actuator_id] = 0;
+    }
+  }
   return hardware_interface::return_type::OK;
 }
 
@@ -164,8 +257,6 @@ mjModel* RcfMujocoHardware::load_model(const char* file) {
 }
 
 void RcfMujocoHardware::mujoco_init(const char* filename) {
-  RCLCPP_INFO(get_logger(), "RcfMujocoHardware::mujoco_init");
-
   sim_->LoadMessage(filename);
   m = load_model(filename);
   if (m) {
@@ -175,9 +266,7 @@ void RcfMujocoHardware::mujoco_init(const char* filename) {
   }
 
   if (d) {
-    RCLCPP_INFO(get_logger(), "RcfMujocoHardware::mujoco_init2.1");
     sim_->Load(m, d, filename);
-    RCLCPP_INFO(get_logger(), "RcfMujocoHardware::mujoco_init2.1.1");
     // lock the sim mutex
     const std::unique_lock<std::recursive_mutex> lock(sim_->mtx);
     mj_forward(m, d);
@@ -196,6 +285,276 @@ const char* RcfMujocoHardware::diverged(int disableflags, const mjData* d) {
   }
   return nullptr;
 }
+
+bool RcfMujocoHardware::setup_rendering(YAML::Node& mujoco_setup_config) {
+  try {
+    auto rendering_config = mujoco_setup_config["rendering"];
+    std::string track_link;
+    if (!rendering_config["track_link"].IsDefined()) {
+      track_link = "base_link";
+    } else {
+      track_link = rendering_config["track_link"].as<std::string>("base_link");
+    }
+
+    int track_body_id = mj_name2id(m, mjOBJ_BODY, track_link.c_str());
+    if (track_body_id == -1) {
+      RCLCPP_ERROR(get_logger(), "Track link %s not found, use free camera.", track_link.c_str());
+      cam.type = mjCAMERA_FREE;
+    } else {
+      RCLCPP_INFO(get_logger(), "Track link %s.", track_link.c_str());
+      cam.type = mjCAMERA_TRACKING;
+      cam.trackbodyid = track_body_id;
+    }
+    cam.distance = rendering_config["distance"].as<double>(4.0);
+  } catch (const YAML::Exception& e) {
+    RCLCPP_ERROR(get_logger(), "setup_rendering error: %s", e.what());
+    return false;
+  }
+  return true;
+}
+
+void RcfMujocoHardware::physics_update() {
+  // lock the sim mutex
+  const std::unique_lock<std::recursive_mutex> lock(sim_->mtx);
+  // running
+  if (sim_->run) {
+    is_pause_ = false;
+    // cur_time_.writeFromNonRT(d->time);
+    bool stepped = false;
+
+    double elapsedSim = d->time - syncSim_;
+
+    // requested slow-down factor
+    [[maybe_unused]] double slowdown = 100 / sim_->percentRealTime[sim_->real_time_index];
+
+    // out-of-sync (for any reason): reset sync times, step
+    if (elapsedSim < 0 || sim_->speed_changed) {
+      // re-sync
+      syncSim_ = d->time;
+      sim_->speed_changed = false;
+
+      // run single step, let next iteration deal with timing
+      mj_step(m, d);
+      const char* message = diverged(m->opt.disableflags, d);
+      if (message) {
+        sim_->run = 0;
+        mujoco::sample_util::strcpy_arr(sim_->load_error, message);
+      } else {
+        stepped = true;
+      }
+    } else {  // in-sync: step until ahead of cpu
+
+      // inject noise
+      sim_->InjectNoise(-1);
+
+      // call mj_step
+      mj_step(m, d);
+      const char* message = diverged(m->opt.disableflags, d);
+      if (message) {
+        sim_->run = 0;
+        mujoco::sample_util::strcpy_arr(sim_->load_error, message);
+      } else {
+        stepped = true;
+      }
+    }
+
+    // save current state to history buffer
+    if (stepped) {
+      sim_->AddToHistory();
+    }
+  } else {  // paused
+    // run mj_forward, to update rendering and joint sliders
+    is_pause_ = true;
+    RCLCPP_INFO(get_logger(), "Pause, sim time: %f.", d->time);
+    mj_forward(m, d);
+    sim_->speed_changed = true;
+  }
+}
+
+bool RcfMujocoHardware::setup_motors(YAML::Node& transmissions_config) {
+  try {
+    auto transmissions_data = transmissions_config["transmissions"];
+    n_joint_ = transmissions_data.size();
+
+    for (auto trans : transmissions_data) {
+      std::string trans_name = trans.first.as<std::string>();
+      YAML::Node trans_config = trans.second;
+      YAML::Node trans_actuator_config = trans_config["actuator"];
+      std::string actuator_name = trans_actuator_config["name"].as<std::string>();
+      YAML::Node trans_joint_config = trans_config["joint"];
+      std::string joint_name = trans_joint_config["name"].as<std::string>();
+      auto data = std::make_unique<JointData>();
+      data->name = joint_name;
+
+      data->actuator_id = mj_name2id(m, mjOBJ_ACTUATOR, actuator_name.c_str());
+
+      if (data->actuator_id == -1) {
+        RCLCPP_ERROR(get_logger(), "Actuator %s not found.", actuator_name.c_str());
+        return false;
+      }
+
+      data->joint_id = mj_name2id(m, mjOBJ_JOINT, joint_name.c_str());
+      if (data->joint_id == -1) {
+        RCLCPP_ERROR(get_logger(), "Joint %s not found.", joint_name.c_str());
+        return false;
+      }
+
+      data->jnt_qposadr = m->jnt_qposadr[data->joint_id];
+      data->jnt_dofadr = m->jnt_dofadr[data->joint_id];
+      data->name = joint_name;
+      RCLCPP_INFO(get_logger(), "RcfMujocoHardware::setup_motors, joint: %s, data->name: %s", joint_name.c_str(),
+                  data->name.c_str());
+      joints_.push_back(std::move(data));
+    }
+
+    for (auto& joint : joints_) {
+      control_msgs::msg::InterfaceValue interface_value;
+      interface_value.interface_names.push_back("position");
+      interface_value.values.push_back(joint->position);
+      interface_value.interface_names.push_back("velocity");
+      interface_value.values.push_back(joint->velocity);
+      interface_value.interface_names.push_back("effort");
+      interface_value.values.push_back(joint->effort);
+      interface_value.interface_names.push_back("control_mode");
+      interface_value.values.push_back(joint->control_mode);
+      interface_value.interface_names.push_back("position_command");
+      interface_value.values.push_back(joint->position_command);
+      interface_value.interface_names.push_back("velocity_command");
+      interface_value.values.push_back(joint->velocity_command);
+      interface_value.interface_names.push_back("effort_command");
+      interface_value.values.push_back(joint->control_mode);
+      interface_value.interface_names.push_back("v1");
+      interface_value.values.push_back(joint->v1);
+      interface_value.interface_names.push_back("v2");
+      interface_value.values.push_back(joint->v2);
+      interface_value.interface_names.push_back("v3");
+      interface_value.values.push_back(joint->v3);
+
+      dynamic_actuator_state_msg_.joint_names.push_back(joint->name);
+      dynamic_actuator_state_msg_.interface_values.push_back(interface_value);
+    }
+
+  } catch (const YAML::Exception& e) {
+    RCLCPP_ERROR(get_logger(), "setup_motors error: %s", e.what());
+    return false;
+  }
+  return true;
+}
+
+bool RcfMujocoHardware::setup_joint_limits(YAML::Node& transmissions_config) {
+  try {
+    auto transmissions_data = transmissions_config["transmissions"];
+    for (auto trans : transmissions_data) {
+      YAML::Node trans_config = trans.second;
+      YAML::Node joint_config = trans_config["joint"];
+      auto joint_name = joint_config["name"].as<std::string>();
+      YAML::Node joint_limit_config = joint_config["limit"];
+      joint_limits::JointLimits limit;
+      if (joint_limit_config.IsNull()) {
+        RCLCPP_ERROR(get_logger(), "The joint %s does not contain limiting parameters.", joint_name.c_str());
+      } else {
+        auto lower = joint_limit_config["lower"];
+        auto upper = joint_limit_config["upper"];
+        auto velocity = joint_limit_config["velocity"];
+        auto effort = joint_limit_config["effort"];
+
+        if (lower.IsNull() or upper.IsNull()) {
+          RCLCPP_ERROR(get_logger(), "The joint %s does not contain position limiting  parameters.",
+                       joint_name.c_str());
+        } else {
+          limit.has_position_limits = true;
+          limit.min_position = lower.as<double>() + std::numeric_limits<double>::epsilon();
+          limit.max_position = upper.as<double>() - std::numeric_limits<double>::epsilon();
+        }
+        if (velocity.IsNull()) {
+          RCLCPP_ERROR(get_logger(), "The joint %s does not contain velocity limiting  parameters.",
+                       joint_name.c_str());
+        } else {
+          limit.has_velocity_limits = true;
+          limit.max_velocity = velocity.as<double>();
+        }
+
+        if (effort.IsNull()) {
+          RCLCPP_ERROR(get_logger(), "The joint %s does not contain effort limiting  parameters.", joint_name.c_str());
+        } else {
+          limit.has_effort_limits = true;
+          limit.max_effort = effort.as<double>();
+        }
+      }
+
+      auto joint_data_iter =
+          std::find_if(joints_.begin(), joints_.end(), [joint_name](const std::unique_ptr<JointData>& ptr) {
+            if (!ptr) return false;
+            return ptr->name == joint_name;
+          });
+
+      if (joint_data_iter != joints_.end()) {
+      } else {
+        RCLCPP_ERROR(get_logger(), "Unknown joint: %s", joint_name.c_str());
+        return false;
+      }
+
+      auto joint_limits = std::make_shared<rcf_joint_limits_interface::RcfJointLimits>(
+          limit, &(joint_data_iter->get()->position), &(joint_data_iter->get()->velocity),
+          &(joint_data_iter->get()->effort), &(joint_data_iter->get()->position_command),
+          &(joint_data_iter->get()->velocity_command), &(joint_data_iter->get()->effort_command));
+      joint_limits_.push_back(joint_limits);
+    }
+  } catch (const std::exception& e) {
+    RCLCPP_ERROR(get_logger(), "%s", e.what());
+    return false;
+  }
+  return true;
+}
+
+bool RcfMujocoHardware::setup_joints_pid(YAML::Node& mujoco_setup_config) {
+  try {
+    auto joints_setup = mujoco_setup_config["joints_setup"];
+
+    std::unordered_map<std::string, PidData> pid_data_map;
+    for (auto joint : joints_setup) {
+      std::pair<std::string, PidData> pid_data;
+      YAML::Node joint_config = joint.second;
+      pid_data.first = joint.first.as<std::string>();
+      pid_data.second.pos_p_gain = joint_config["pos_pid"]["p"].as<double>(0.0);
+      pid_data.second.pos_i_gain = joint_config["pos_pid"]["i"].as<double>(0.0);
+      pid_data.second.pos_d_gain = joint_config["pos_pid"]["d"].as<double>(0.0);
+      pid_data.second.pos_i_max = joint_config["pos_pid"]["i_max"].as<double>(0.0);
+      pid_data.second.pos_i_min = joint_config["pos_pid"]["i_min"].as<double>(0.0);
+      pid_data.second.pos_antiwindup = joint_config["pos_pid"]["antiwindup"].as<bool>(false);
+
+      pid_data.second.vel_p_gain = joint_config["vel_pid"]["p"].as<double>(0.0);
+      pid_data.second.vel_i_gain = joint_config["vel_pid"]["i"].as<double>(0.0);
+      pid_data.second.vel_d_gain = joint_config["vel_pid"]["d"].as<double>(0.0);
+      pid_data.second.vel_i_max = joint_config["vel_pid"]["i_max"].as<double>(0.0);
+      pid_data.second.vel_i_min = joint_config["vel_pid"]["i_min"].as<double>(0.0);
+      pid_data.second.vel_antiwindup = joint_config["vel_pid"]["antiwindup"].as<bool>(false);
+      pid_data_map.insert(pid_data);
+    }
+
+    for (auto& joint : joints_) {
+      if (pid_data_map.find(joint->name) != pid_data_map.end()) {
+        joint->pos_control_pid_ = std::make_unique<control_toolbox::Pid>(
+            pid_data_map[joint->name].pos_p_gain, pid_data_map[joint->name].pos_i_gain,
+            pid_data_map[joint->name].pos_d_gain, pid_data_map[joint->name].pos_i_max,
+            pid_data_map[joint->name].pos_i_min, pid_data_map[joint->name].pos_antiwindup);
+        joint->vel_control_pid_ = std::make_unique<control_toolbox::Pid>(
+            pid_data_map[joint->name].vel_p_gain, pid_data_map[joint->name].vel_i_gain,
+            pid_data_map[joint->name].vel_d_gain, pid_data_map[joint->name].vel_i_max,
+            pid_data_map[joint->name].vel_i_min, pid_data_map[joint->name].vel_antiwindup);
+      } else {
+        RCLCPP_WARN(get_logger(), "joint %s pid data not found, use default value.", joint->name.c_str());
+        joint->pos_control_pid_ = std::make_unique<control_toolbox::Pid>(0, 0, 0, 0, 0, false);
+        joint->vel_control_pid_ = std::make_unique<control_toolbox::Pid>(0, 0, 0, 0, 0, false);
+      }
+    }
+  } catch (const std::exception& e) {
+    RCLCPP_ERROR(get_logger(), "setup_joints_pid error: %s", e.what());
+    return false;
+  }
+  return true;
+}
+bool RcfMujocoHardware::setup_imus(YAML::Node& hw_config) { return true; }
 
 RcfMujocoHardware::~RcfMujocoHardware() {
   if (ui_thread_.joinable()) {
