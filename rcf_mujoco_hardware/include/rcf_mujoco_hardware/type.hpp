@@ -20,8 +20,7 @@ struct JointData {
   double v1;
   double v2;
   double v3;
-  double control_mode_command{rcf_hardware_interface::to_interface_value(rcf_hardware_interface::ControlMode::BEGIN)};
-  rcf_hardware_interface::ControlMode control_mode{rcf_hardware_interface::ControlMode::BEGIN};
+  double control_mode{rcf_hardware_interface::to_interface_value(rcf_hardware_interface::ControlMode::BEGIN)};
   rcf_hardware_interface::ControlMode last_control_mode{rcf_hardware_interface::ControlMode::NOMODE};
   double keep_position_command;
   double limit_lower{}, limit_upper{}, limit_velocity{}, limit_effort{};

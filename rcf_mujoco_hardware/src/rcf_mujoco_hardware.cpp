@@ -111,11 +111,12 @@ hardware_interface::CallbackReturn RcfMujocoHardware::on_init(
 
   clock_publisher_ = get_node()->create_publisher<rosgraph_msgs::msg::Clock>("/clock", 1);
 
+  physics_running_.store(true);
   physics_thread_ = std::thread([this]() {
     const auto period =
         std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(time_step_));
     auto next_tick = std::chrono::steady_clock::now() + period;
-    while (rclcpp::ok()) {
+    while (physics_running_.load() && rclcpp::ok()) {
       physics_update();
       std::this_thread::sleep_until(next_tick);
       next_tick += period;
@@ -175,7 +176,7 @@ std::vector<hardware_interface::CommandInterface> RcfMujocoHardware::export_comm
   std::vector<hardware_interface::CommandInterface> command_interfaces;
   for (const auto& joint : joints_) {
     command_interfaces.emplace_back(
-        hardware_interface::CommandInterface(joint->name, "control_mode", &joint->control_mode_command));
+        hardware_interface::CommandInterface(joint->name, "control_mode", &joint->control_mode));
     command_interfaces.emplace_back(
         hardware_interface::CommandInterface(joint->name, "cmd_position", &joint->position_command));
     command_interfaces.emplace_back(
@@ -209,7 +210,7 @@ hardware_interface::return_type RcfMujocoHardware::read(const rclcpp::Time& time
   {
     const std::unique_lock<std::recursive_mutex> lock(sim_->mtx);
     for (auto& joint : joints_) {
-      joint->control_mode = rcf_hardware_interface::ControlMode::BEGIN;
+      joint->control_mode = rcf_hardware_interface::to_interface_value(rcf_hardware_interface::ControlMode::BEGIN);
       joint->position = d->qpos[joint->jnt_qposadr];
       joint->velocity = d->qvel[joint->jnt_dofadr];
       joint->effort = d->qfrc_actuator[joint->jnt_dofadr];
@@ -219,8 +220,7 @@ hardware_interface::return_type RcfMujocoHardware::read(const rclcpp::Time& time
       dynamic_actuator_state_msg_.interface_values[i].values[0] = joints_[i]->position;
       dynamic_actuator_state_msg_.interface_values[i].values[1] = joints_[i]->velocity;
       dynamic_actuator_state_msg_.interface_values[i].values[2] = joints_[i]->effort;
-      dynamic_actuator_state_msg_.interface_values[i].values[3] =
-          rcf_hardware_interface::to_interface_value(joints_[i]->control_mode);
+      dynamic_actuator_state_msg_.interface_values[i].values[3] = joints_[i]->control_mode;
       dynamic_actuator_state_msg_.interface_values[i].values[4] = joints_[i]->position_command;
       dynamic_actuator_state_msg_.interface_values[i].values[5] = joints_[i]->velocity_command;
       dynamic_actuator_state_msg_.interface_values[i].values[6] = joints_[i]->effort_command;
@@ -261,53 +261,50 @@ hardware_interface::return_type RcfMujocoHardware::read(const rclcpp::Time& time
 }
 
 hardware_interface::return_type RcfMujocoHardware::write(const rclcpp::Time& /*time*/, const rclcpp::Duration& period) {
-  using rcf_hardware_interface::ControlMode;
-  using rcf_hardware_interface::from_interface_value;
-  using rcf_hardware_interface::to_interface_value;
-
   const std::unique_lock<std::recursive_mutex> lock(sim_->mtx);
   for (auto& joint : joints_) {
-    const auto requested_control_mode = from_interface_value(joint->control_mode_command);
-    if (!requested_control_mode.has_value()) {
-      RCLCPP_ERROR(get_logger(), "Unsupported control mode: %f, joint: %s", joint->control_mode_command,
-                   joint->name.c_str());
-      joint->control_mode = ControlMode::ERROR;
-      joint->last_control_mode = ControlMode::ERROR;
+    if (rcf_hardware_interface::is_control_mode_value(joint->control_mode,
+                                                      rcf_hardware_interface::ControlMode::UNKNOWN)) {
+      RCLCPP_ERROR(get_logger(), "Unsupported control mode: %f, joint: %s", joint->control_mode, joint->name.c_str());
+      joint->last_control_mode = rcf_hardware_interface::ControlMode::ERROR;
       d->ctrl[joint->actuator_id] = 0;
       continue;
     }
-    joint->control_mode = requested_control_mode.value();
 
-    if (joint->control_mode == ControlMode::BEGIN) {
-      if (joint->last_control_mode != ControlMode::BEGIN) {
+    if (rcf_hardware_interface::is_control_mode_value(joint->control_mode,
+                                                      rcf_hardware_interface::ControlMode::BEGIN)) {
+      if (joint->last_control_mode != rcf_hardware_interface::ControlMode::BEGIN) {
         joint->keep_position_command = joint->position;
       }
-      joint->last_control_mode = ControlMode::BEGIN;
+      joint->last_control_mode = rcf_hardware_interface::ControlMode::BEGIN;
       joint->pos_error = joint->keep_position_command - joint->position;
       double commanded_effort = joint->pos_control_pid_->compute_command(joint->pos_error, period.seconds());
       d->ctrl[joint->actuator_id] = commanded_effort;
-    } else if (joint->control_mode == ControlMode::MODE_POSITION) {
-      joint->last_control_mode = ControlMode::MODE_POSITION;
+    } else if (rcf_hardware_interface::is_control_mode_value(joint->control_mode,
+                                                             rcf_hardware_interface::ControlMode::MODE_POSITION)) {
+      joint->last_control_mode = rcf_hardware_interface::ControlMode::MODE_POSITION;
       joint->pos_error = joint->position_command - joint->position;
       double commanded_effort = joint->pos_control_pid_->compute_command(joint->pos_error, period.seconds());
       d->ctrl[joint->actuator_id] = commanded_effort;
-    } else if (joint->control_mode == ControlMode::MODE_VELOCITY) {
-      joint->last_control_mode = ControlMode::MODE_VELOCITY;
+    } else if (rcf_hardware_interface::is_control_mode_value(joint->control_mode,
+                                                             rcf_hardware_interface::ControlMode::MODE_VELOCITY)) {
+      joint->last_control_mode = rcf_hardware_interface::ControlMode::MODE_VELOCITY;
       joint->vel_error = joint->velocity_command - joint->velocity;
       double commanded_effort = joint->vel_control_pid_->compute_command(joint->vel_error, period.seconds());
       d->ctrl[joint->actuator_id] = commanded_effort;
-    } else if (joint->control_mode == ControlMode::MODE_EFFORT) {
-      joint->last_control_mode = ControlMode::MODE_EFFORT;
+    } else if (rcf_hardware_interface::is_control_mode_value(joint->control_mode,
+                                                             rcf_hardware_interface::ControlMode::MODE_EFFORT)) {
+      joint->last_control_mode = rcf_hardware_interface::ControlMode::MODE_EFFORT;
       d->ctrl[joint->actuator_id] = joint->effort_command;
-    } else if (joint->control_mode == ControlMode::MODE_PVT) {
-      joint->last_control_mode = ControlMode::MODE_PVT;
+    } else if (rcf_hardware_interface::is_control_mode_value(joint->control_mode,
+                                                             rcf_hardware_interface::ControlMode::MODE_PVT)) {
+      joint->last_control_mode = rcf_hardware_interface::ControlMode::MODE_PVT;
       joint->pos_error = joint->position_command - joint->position;
       joint->vel_error = joint->velocity_command - joint->velocity;
       d->ctrl[joint->actuator_id] = joint->pos_error * joint->v1 + joint->vel_error * joint->v2 + joint->effort_command;
     } else {
-      RCLCPP_ERROR(get_logger(), "Unsupported control mode: %f, joint: %s", to_interface_value(joint->control_mode),
-                   joint->name.c_str());
-      joint->last_control_mode = joint->control_mode;
+      RCLCPP_ERROR(get_logger(), "Unsupported control mode: %f, joint: %s", joint->control_mode, joint->name.c_str());
+      joint->last_control_mode = rcf_hardware_interface::to_control_mode(joint->control_mode);
       d->ctrl[joint->actuator_id] = 0;
     }
   }
@@ -539,7 +536,7 @@ bool RcfMujocoHardware::setup_motors(YAML::Node& transmissions_config) {
       interface_value.interface_names.push_back("effort");
       interface_value.values.push_back(joint->effort);
       interface_value.interface_names.push_back("control_mode");
-      interface_value.values.push_back(rcf_hardware_interface::to_interface_value(joint->control_mode));
+      interface_value.values.push_back(joint->control_mode);
       interface_value.interface_names.push_back("position_command");
       interface_value.values.push_back(joint->position_command);
       interface_value.interface_names.push_back("velocity_command");
@@ -830,15 +827,16 @@ void RcfMujocoHardware::print_force_torque_info() {
 void RcfMujocoHardware::print_gps_info() {}
 
 void RcfMujocoHardware::stop_ui_thread() {
+  physics_running_.store(false);
   if (sim_) {
     // Use the atomic exit flag to ask MuJoCo UI loop to stop.
     sim_->exitrequest.store(1);
   }
-  if (ui_thread_.joinable()) {
-    ui_thread_.join();
-  }
   if (physics_thread_.joinable()) {
     physics_thread_.join();
+  }
+  if (ui_thread_.joinable()) {
+    ui_thread_.join();
   }
 }
 
