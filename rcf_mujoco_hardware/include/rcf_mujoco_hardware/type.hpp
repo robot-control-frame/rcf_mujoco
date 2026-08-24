@@ -4,8 +4,8 @@
  *******************************************************************************/
 #pragma once
 #include <control_toolbox/pid.hpp>
+#include <rcf_hardware_interface/control_modes.hpp>
 #include <string>
-
 namespace rcf_mujoco_hardware {
 
 struct JointData {
@@ -20,8 +20,9 @@ struct JointData {
   double v1;
   double v2;
   double v3;
-  double control_mode{4.0};
-  double last_control_mode{4.0};
+  double control_mode_command{rcf_hardware_interface::to_interface_value(rcf_hardware_interface::ControlMode::BEGIN)};
+  rcf_hardware_interface::ControlMode control_mode{rcf_hardware_interface::ControlMode::BEGIN};
+  rcf_hardware_interface::ControlMode last_control_mode{rcf_hardware_interface::ControlMode::NOMODE};
   double keep_position_command;
   double limit_lower{}, limit_upper{}, limit_velocity{}, limit_effort{};
   int joint_id{-1};
