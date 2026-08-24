@@ -7,6 +7,7 @@
 
 #include <yaml-cpp/yaml.h>
 
+#include <atomic>
 #include <memory>
 #include <rosgraph_msgs/msg/clock.hpp>
 #include <string>
@@ -117,6 +118,7 @@ class RcfMujocoHardware : public hardware_interface::SystemInterface {
   std::string model_file_;
 
   // Threads for rendering physics, the UI simulation, and the ROS node
+  std::atomic<bool> physics_running_{false};
   std::thread physics_thread_;
   std::thread ui_thread_;
   double time_step_{0.0};
