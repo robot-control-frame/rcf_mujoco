@@ -17,7 +17,7 @@
 namespace rcf_mujoco_hardware {
 hardware_interface::CallbackReturn RcfMujocoHardware::on_init(
     const hardware_interface::HardwareComponentInterfaceParams& params) {
-  std::printf("MuJoCo version %s\n", mj_versionString());
+
   if (mjVERSION_HEADER != mj_version()) {
     mju_error("Headers and library have different versions");
   }
@@ -116,16 +116,7 @@ hardware_interface::CallbackReturn RcfMujocoHardware::on_init(
   clock_publisher_ = get_node()->create_publisher<rosgraph_msgs::msg::Clock>("/clock", 1);
 
   physics_running_.store(true);
-  // physics_thread_ = std::thread([this]() {
-  //   const auto period =
-  //       std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(time_step_));
-  //   auto next_tick = std::chrono::steady_clock::now() + period;
-  //   while (physics_running_.load() && rclcpp::ok()) {
-  //     physics_update();
-  //     std::this_thread::sleep_until(next_tick);
-  //     next_tick += period;
-  //   }
-  // });
+
   return hardware_interface::CallbackReturn::SUCCESS;
 }
 
@@ -790,6 +781,7 @@ void RcfMujocoHardware::print_device_info() {
             << "================================= Mujoco Device Info "
                "================================="
             << std::endl;
+  std::cout << "MuJoCo version " << mj_versionString() << std::endl;
   std::cout << "TIME STEP: " << time_step_ << "s" << std::endl;
 
   print_joint_info();
@@ -836,9 +828,6 @@ void RcfMujocoHardware::stop_ui_thread() {
     // Use the atomic exit flag to ask MuJoCo UI loop to stop.
     sim_->exitrequest.store(1);
   }
-  // if (physics_thread_.joinable()) {
-  //   physics_thread_.join();
-  // }
   if (ui_thread_.joinable()) {
     ui_thread_.join();
   }
