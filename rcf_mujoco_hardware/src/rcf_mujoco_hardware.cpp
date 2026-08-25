@@ -17,6 +17,10 @@
 namespace rcf_mujoco_hardware {
 hardware_interface::CallbackReturn RcfMujocoHardware::on_init(
     const hardware_interface::HardwareComponentInterfaceParams& params) {
+  std::printf("MuJoCo version %s\n", mj_versionString());
+  if (mjVERSION_HEADER != mj_version()) {
+    mju_error("Headers and library have different versions");
+  }
   logger_ = std::make_shared<rclcpp::Logger>(rclcpp::get_logger("RcfMujocoHardware"));
   clock_ = std::make_shared<rclcpp::Clock>(rclcpp::Clock());
 
@@ -112,16 +116,16 @@ hardware_interface::CallbackReturn RcfMujocoHardware::on_init(
   clock_publisher_ = get_node()->create_publisher<rosgraph_msgs::msg::Clock>("/clock", 1);
 
   physics_running_.store(true);
-  physics_thread_ = std::thread([this]() {
-    const auto period =
-        std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(time_step_));
-    auto next_tick = std::chrono::steady_clock::now() + period;
-    while (physics_running_.load() && rclcpp::ok()) {
-      physics_update();
-      std::this_thread::sleep_until(next_tick);
-      next_tick += period;
-    }
-  });
+  // physics_thread_ = std::thread([this]() {
+  //   const auto period =
+  //       std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(time_step_));
+  //   auto next_tick = std::chrono::steady_clock::now() + period;
+  //   while (physics_running_.load() && rclcpp::ok()) {
+  //     physics_update();
+  //     std::this_thread::sleep_until(next_tick);
+  //     next_tick += period;
+  //   }
+  // });
   return hardware_interface::CallbackReturn::SUCCESS;
 }
 
@@ -205,7 +209,7 @@ hardware_interface::CallbackReturn RcfMujocoHardware::on_deactivate(const rclcpp
 }
 
 hardware_interface::return_type RcfMujocoHardware::read(const rclcpp::Time& time, const rclcpp::Duration& /*period*/) {
-  // physics_update();
+  physics_update();
 
   {
     const std::unique_lock<std::recursive_mutex> lock(sim_->mtx);
@@ -832,9 +836,9 @@ void RcfMujocoHardware::stop_ui_thread() {
     // Use the atomic exit flag to ask MuJoCo UI loop to stop.
     sim_->exitrequest.store(1);
   }
-  if (physics_thread_.joinable()) {
-    physics_thread_.join();
-  }
+  // if (physics_thread_.joinable()) {
+  //   physics_thread_.join();
+  // }
   if (ui_thread_.joinable()) {
     ui_thread_.join();
   }
