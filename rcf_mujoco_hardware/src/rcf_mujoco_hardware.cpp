@@ -17,7 +17,6 @@
 namespace rcf_mujoco_hardware {
 hardware_interface::CallbackReturn RcfMujocoHardware::on_init(
     const hardware_interface::HardwareComponentInterfaceParams& params) {
-
   if (mjVERSION_HEADER != mj_version()) {
     mju_error("Headers and library have different versions");
   }
@@ -69,42 +68,43 @@ hardware_interface::CallbackReturn RcfMujocoHardware::on_init(
     return hardware_interface::CallbackReturn::ERROR;
   }
 
+  auto fail_after_ui_started = [this](const char* message) {
+    RCLCPP_ERROR(get_logger(), "%s", message);
+    stop_ui_thread();
+    return hardware_interface::CallbackReturn::ERROR;
+  };
+
   mujoco_init(model_file_.c_str());
   if (!setup_rendering(mujoco_setup_config)) {
-    RCLCPP_ERROR(get_logger(), "setup_rendering failed.");
-    return hardware_interface::CallbackReturn::ERROR;
+    return fail_after_ui_started("setup_rendering failed.");
   }
 
   if (m) {
     time_step_ = m->opt.timestep;  // 单位为秒
   } else {
-    RCLCPP_ERROR(get_logger(), "mujocoInit failed.");
-    return hardware_interface::CallbackReturn::ERROR;
+    return fail_after_ui_started("mujocoInit failed.");
   }
-
+  transmission_loader_ =
+      std::make_shared<pluginlib::ClassLoader<rcf_transmission_interface::RcfTransmissionLoaderBase>>(
+          "rcf_transmission_interface", "rcf_transmission_interface::RcfTransmissionLoaderBase");
   if (!setup_motors(transmissions_config)) {
-    RCLCPP_ERROR(get_logger(), "setup_motors failed.");
-    return hardware_interface::CallbackReturn::ERROR;
+    return fail_after_ui_started("setup_motors failed.");
   }
 
   if (!setup_joint_limits(transmissions_config)) {
-    RCLCPP_ERROR(get_logger(), "setup_joint_limits failed.");
-    return hardware_interface::CallbackReturn::ERROR;
+    return fail_after_ui_started("setup_joint_limits failed.");
   }
 
   if (!setup_joints_pid(mujoco_setup_config)) {
-    RCLCPP_ERROR(get_logger(), "setup_joints_pid failed.");
-    return hardware_interface::CallbackReturn::ERROR;
+    return fail_after_ui_started("setup_joints_pid failed.");
   }
 
   if (!setup_imus(sensors_config)) {
-    RCLCPP_ERROR(get_logger(), "setup_imus failed.");
-    return hardware_interface::CallbackReturn::ERROR;
+    return fail_after_ui_started("setup_imus failed.");
   }
 
   if (!setup_ft_sensors(sensors_config)) {
-    RCLCPP_ERROR(get_logger(), "setup_ft_sensors failed.");
-    return hardware_interface::CallbackReturn::ERROR;
+    return fail_after_ui_started("setup_ft_sensors failed.");
   }
   print_device_info();
   dynamic_actuator_state_publisher_ =
@@ -496,10 +496,21 @@ bool RcfMujocoHardware::setup_motors(YAML::Node& transmissions_config) {
     for (auto trans : transmissions_data) {
       std::string trans_name = trans.first.as<std::string>();
       YAML::Node trans_config = trans.second;
-      YAML::Node trans_actuator_config = trans_config["actuator"];
-      std::string actuator_name = trans_actuator_config["name"].as<std::string>();
-      YAML::Node trans_joint_config = trans_config["joint"];
-      std::string joint_name = trans_joint_config["name"].as<std::string>();
+
+      std::string trans_type = trans_config["type"].as<std::string>();
+      if (trans_type != "rcf_transmission_interface/RcfSimpleTransmission") {
+        RCLCPP_ERROR(
+            get_logger(),
+            "%s setup motors failed, transmission type only support rcf_transmission_interface/RcfSimpleTransmission.",
+            trans_name.c_str());
+        return false;
+      }
+
+      auto loader = transmission_loader_->createSharedInstance("rcf_transmission_interface/RcfSimpleTransmission");
+      auto transmission_info = loader->create_transmission_info(trans_name, trans_config);
+
+      std::string actuator_name = transmission_info.actuators[0].name;
+      std::string joint_name = transmission_info.joints[0].name;
       auto data = std::make_unique<JointData>();
       data->name = joint_name;
 
@@ -515,7 +526,6 @@ bool RcfMujocoHardware::setup_motors(YAML::Node& transmissions_config) {
         RCLCPP_ERROR(get_logger(), "Joint %s not found.", joint_name.c_str());
         return false;
       }
-
       data->jnt_qposadr = m->jnt_qposadr[data->joint_id];
       data->jnt_dofadr = m->jnt_dofadr[data->joint_id];
       data->name = joint_name;
@@ -559,67 +569,25 @@ bool RcfMujocoHardware::setup_motors(YAML::Node& transmissions_config) {
 bool RcfMujocoHardware::setup_joint_limits(YAML::Node& transmissions_config) {
   try {
     auto transmissions_data = transmissions_config["transmissions"];
-    for (auto trans : transmissions_data) {
-      YAML::Node trans_config = trans.second;
-      YAML::Node joint_config = trans_config["joint"];
-      auto joint_name = joint_config["name"].as<std::string>();
-      YAML::Node joint_limit_config = joint_config["limit"];
-      joint_limits::JointLimits limit;
-      if (joint_limit_config.IsNull()) {
-        RCLCPP_ERROR(get_logger(), "The joint %s does not contain limiting parameters.", joint_name.c_str());
-      } else {
-        auto lower = joint_limit_config["lower"];
-        auto upper = joint_limit_config["upper"];
-        auto velocity = joint_limit_config["velocity"];
-        auto effort = joint_limit_config["effort"];
+    rcf_common::TransmissionParse transmission_parse;
+    if (!transmission_parse.parse(transmissions_config)) {
+      RCLCPP_ERROR(get_logger(), "Failed to parse transmission config");
+      return false;
+    }
 
-        if (lower.IsNull() or upper.IsNull()) {
-          RCLCPP_ERROR(get_logger(), "The joint %s does not contain position limiting  parameters.",
-                       joint_name.c_str());
-        } else {
-          limit.has_position_limits = true;
-          limit.min_position = lower.as<double>() + std::numeric_limits<double>::epsilon();
-          limit.max_position = upper.as<double>() - std::numeric_limits<double>::epsilon();
-        }
-        if (velocity.IsNull()) {
-          RCLCPP_ERROR(get_logger(), "The joint %s does not contain velocity limiting  parameters.",
-                       joint_name.c_str());
-        } else {
-          limit.has_velocity_limits = true;
-          limit.max_velocity = velocity.as<double>();
-        }
-
-        if (effort.IsNull()) {
-          RCLCPP_ERROR(get_logger(), "The joint %s does not contain effort limiting  parameters.", joint_name.c_str());
-        } else {
-          limit.has_effort_limits = true;
-          limit.max_effort = effort.as<double>();
-        }
-      }
-
-      auto joint_data_iter =
-          std::find_if(joints_.begin(), joints_.end(), [joint_name](const std::unique_ptr<JointData>& ptr) {
-            if (!ptr) return false;
-            return ptr->name == joint_name;
-          });
-
-      if (joint_data_iter != joints_.end()) {
-      } else {
-        RCLCPP_ERROR(get_logger(), "Unknown joint: %s", joint_name.c_str());
-        return false;
-      }
-
+    for (auto& joint : joints_) {
+      joint_limits::JointLimits limit = transmission_parse.get_joint_limits(joint->name);
       auto joint_limits = std::make_shared<rcf_joint_limits_interface::RcfJointLimits>(
-          limit, &(joint_data_iter->get()->position), &(joint_data_iter->get()->velocity),
-          &(joint_data_iter->get()->effort), &(joint_data_iter->get()->position_command),
-          &(joint_data_iter->get()->velocity_command), &(joint_data_iter->get()->effort_command));
+          limit, &(joint->position), &(joint->velocity), &(joint->effort), &(joint->position_command),
+          &(joint->velocity_command), &(joint->effort_command));
 
-      joint_data_iter->get()->limit_lower = limit.min_position;
-      joint_data_iter->get()->limit_upper = limit.max_position;
-      joint_data_iter->get()->limit_velocity = limit.max_velocity;
-      joint_data_iter->get()->limit_effort = limit.max_effort;
+      joint->limit_lower = limit.min_position;
+      joint->limit_upper = limit.max_position;
+      joint->limit_velocity = limit.max_velocity;
+      joint->limit_effort = limit.max_effort;
       joint_limits_.push_back(joint_limits);
     }
+
   } catch (const std::exception& e) {
     RCLCPP_ERROR(get_logger(), "%s", e.what());
     return false;

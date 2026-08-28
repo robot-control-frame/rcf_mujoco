@@ -16,9 +16,11 @@
 #include "control_msgs/msg/dynamic_joint_state.hpp"
 #include "realtime_tools/realtime_publisher.hpp"
 // rcf
+#include <rcf_common/transmission_parse.hpp>
 #include <rcf_hardware_interface/control_modes.hpp>
 #include <rcf_joint_limits_interface/rcf_joint_limits.hpp>
 #include <rcf_standard_driver_interface/rcf_standard_driver_base.hpp>
+#include <rcf_transmission_interface/rcf_transmission_loader_base.hpp>
 
 #include "rcf_mujoco_hardware/type.hpp"
 // ros
@@ -129,6 +131,7 @@ class RcfMujocoHardware : public hardware_interface::SystemInterface {
   std::shared_ptr<realtime_tools::RealtimePublisher<control_msgs::msg::DynamicJointState>>
       realtime_dynamic_actuator_state_publisher_;
   std::shared_ptr<rclcpp::Publisher<rosgraph_msgs::msg::Clock>> clock_publisher_;
+  std::shared_ptr<pluginlib::ClassLoader<rcf_transmission_interface::RcfTransmissionLoaderBase>> transmission_loader_;
 };
 
 }  // namespace rcf_mujoco_hardware
