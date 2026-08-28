@@ -8,8 +8,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_definitions(-Wall -Werror -Wno-enum-compare)
 
 # find dependencies
-set(THIS_PACKAGE_INCLUDE_DEPENDS rclcpp std_msgs hardware_interface
-                                 controller_manager)
+set(THIS_PACKAGE_INCLUDE_DEPENDS
+    rclcpp std_msgs hardware_interface controller_manager
+    rcf_transmission_interface rcf_common)
 
 # find dependencies
 find_package(ament_cmake REQUIRED)

@@ -10,7 +10,8 @@
   <buildtool_depend>ament_cmake</buildtool_depend>
   <depend>rclcpp</depend>
   <depend>std_msgs</depend>
-
+  <depend>rcf_transmission_interface</depend>
+  <depend>rcf_common</depend>
   <depend>controller_manager</depend>
   <depend>hardware_interface</depend>
 
