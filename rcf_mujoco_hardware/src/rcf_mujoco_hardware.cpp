@@ -84,15 +84,14 @@ hardware_interface::CallbackReturn RcfMujocoHardware::on_init(
   } else {
     return fail_after_ui_started("mujocoInit failed.");
   }
-  transmission_loader_ =
-      std::make_shared<pluginlib::ClassLoader<rcf_transmission_interface::RcfTransmissionLoaderBase>>(
-          "rcf_transmission_interface", "rcf_transmission_interface::RcfTransmissionLoaderBase");
-  if (!setup_motors(transmissions_config)) {
-    return fail_after_ui_started("setup_motors failed.");
+
+  if (!transmission_parse_.parse(transmissions_config)) {
+    RCLCPP_ERROR(get_logger(), "Parse transmissions config FAILURE");
+    return hardware_interface::CallbackReturn::ERROR;
   }
 
-  if (!setup_joint_limits(transmissions_config)) {
-    return fail_after_ui_started("setup_joint_limits failed.");
+  if (!setup_motors(transmissions_config)) {
+    return fail_after_ui_started("setup_motors failed.");
   }
 
   if (!setup_joints_pid(mujoco_setup_config)) {
@@ -490,45 +489,44 @@ void RcfMujocoHardware::physics_update() {
 
 bool RcfMujocoHardware::setup_motors(YAML::Node& transmissions_config) {
   try {
-    auto transmissions_data = transmissions_config["transmissions"];
-    n_joint_ = transmissions_data.size();
+    auto all_transmissions_info = transmission_parse_.get_transmissions();
 
-    for (auto trans : transmissions_data) {
-      std::string trans_name = trans.first.as<std::string>();
-      YAML::Node trans_config = trans.second;
-
-      std::string trans_type = trans_config["type"].as<std::string>();
-      if (trans_type != "rcf_transmission_interface/RcfSimpleTransmission") {
-        RCLCPP_ERROR(
-            get_logger(),
-            "%s setup motors failed, transmission type only support rcf_transmission_interface/RcfSimpleTransmission.",
-            trans_name.c_str());
+    for (auto transmission_info : all_transmissions_info) {
+      if (transmission_info.type != "rcf_transmission_interface/RcfSimpleTransmission") {
+        RCLCPP_ERROR(get_logger(), "Unsupported transmission type: %s, only RcfSimpleTransmission is supported.",
+                     transmission_info.type.c_str());
         return false;
       }
 
-      auto loader = transmission_loader_->createSharedInstance("rcf_transmission_interface/RcfSimpleTransmission");
-      auto transmission_info = loader->create_transmission_info(trans_name, trans_config);
-
-      std::string actuator_name = transmission_info.actuators[0].name;
-      std::string joint_name = transmission_info.joints[0].name;
       auto data = std::make_unique<JointData>();
-      data->name = joint_name;
+      data->name = transmission_info.joints[0].name;
 
-      data->actuator_id = mj_name2id(m, mjOBJ_ACTUATOR, actuator_name.c_str());
+      data->actuator_id = mj_name2id(m, mjOBJ_ACTUATOR, transmission_info.actuators[0].name.c_str());
 
       if (data->actuator_id == -1) {
-        RCLCPP_ERROR(get_logger(), "Actuator %s not found.", actuator_name.c_str());
+        RCLCPP_ERROR(get_logger(), "Actuator %s not found.", transmission_info.actuators[0].name.c_str());
         return false;
       }
 
-      data->joint_id = mj_name2id(m, mjOBJ_JOINT, joint_name.c_str());
+      data->joint_id = mj_name2id(m, mjOBJ_JOINT, transmission_info.joints[0].name.c_str());
       if (data->joint_id == -1) {
-        RCLCPP_ERROR(get_logger(), "Joint %s not found.", joint_name.c_str());
+        RCLCPP_ERROR(get_logger(), "Joint %s not found.", transmission_info.joints[0].name.c_str());
         return false;
       }
       data->jnt_qposadr = m->jnt_qposadr[data->joint_id];
       data->jnt_dofadr = m->jnt_dofadr[data->joint_id];
-      data->name = joint_name;
+
+      joint_limits::JointLimits limit = transmission_parse_.get_joint_limits(transmission_info.joints[0].name);
+      auto joint_limits = std::make_shared<rcf_joint_limits_interface::RcfJointLimits>(
+          limit, &(data->position), &(data->velocity), &(data->effort), &(data->position_command),
+          &(data->velocity_command), &(data->effort_command));
+
+      data->limit_lower = limit.min_position;
+      data->limit_upper = limit.max_position;
+      data->limit_velocity = limit.max_velocity;
+      data->limit_effort = limit.max_effort;
+      joint_limits_.push_back(joint_limits);
+
       joints_.push_back(std::move(data));
     }
 
@@ -561,35 +559,6 @@ bool RcfMujocoHardware::setup_motors(YAML::Node& transmissions_config) {
 
   } catch (const YAML::Exception& e) {
     RCLCPP_ERROR(get_logger(), "setup_motors error: %s", e.what());
-    return false;
-  }
-  return true;
-}
-
-bool RcfMujocoHardware::setup_joint_limits(YAML::Node& transmissions_config) {
-  try {
-    auto transmissions_data = transmissions_config["transmissions"];
-    rcf_common::TransmissionParse transmission_parse;
-    if (!transmission_parse.parse(transmissions_config)) {
-      RCLCPP_ERROR(get_logger(), "Failed to parse transmission config");
-      return false;
-    }
-
-    for (auto& joint : joints_) {
-      joint_limits::JointLimits limit = transmission_parse.get_joint_limits(joint->name);
-      auto joint_limits = std::make_shared<rcf_joint_limits_interface::RcfJointLimits>(
-          limit, &(joint->position), &(joint->velocity), &(joint->effort), &(joint->position_command),
-          &(joint->velocity_command), &(joint->effort_command));
-
-      joint->limit_lower = limit.min_position;
-      joint->limit_upper = limit.max_position;
-      joint->limit_velocity = limit.max_velocity;
-      joint->limit_effort = limit.max_effort;
-      joint_limits_.push_back(joint_limits);
-    }
-
-  } catch (const std::exception& e) {
-    RCLCPP_ERROR(get_logger(), "%s", e.what());
     return false;
   }
   return true;
@@ -766,10 +735,7 @@ void RcfMujocoHardware::print_device_info() {
 void RcfMujocoHardware::print_joint_info() {
   std::cout << "------------------------------- JOINTS size:: " << joints_.size() << "-------------------------------"
             << std::endl;
-  for (auto& item : joints_) {
-    std::cout << item->name << " , Limit[lower: " << item->limit_lower << ",upper: " << item->limit_upper
-              << ", velocity: " << item->limit_velocity << ", effort: " << item->limit_effort << "]" << std::endl;
-  }
+  transmission_parse_.print_joint_limits();
 }
 void RcfMujocoHardware::print_imu_info() {
   std::cout << std::left << "------------------------------------- IMUs size:: " << imus_.size()
