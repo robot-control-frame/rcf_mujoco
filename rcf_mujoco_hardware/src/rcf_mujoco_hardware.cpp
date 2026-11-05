@@ -256,6 +256,9 @@ hardware_interface::return_type RcfMujocoHardware::read(const rclcpp::Time& time
 
 hardware_interface::return_type RcfMujocoHardware::write(const rclcpp::Time& /*time*/, const rclcpp::Duration& period) {
   const std::unique_lock<std::recursive_mutex> lock(sim_->mtx);
+  for (auto& joint_limits : joint_limits_) {
+    joint_limits->enforce(period);
+  }
   for (auto& joint : joints_) {
     if (rcf_hardware_interface::is_control_mode_value(joint->control_mode,
                                                       rcf_hardware_interface::ControlMode::UNKNOWN)) {
@@ -518,8 +521,8 @@ bool RcfMujocoHardware::setup_motors(YAML::Node& transmissions_config) {
 
       joint_limits::JointLimits limit = transmission_parse_.get_joint_limits(transmission_info.joints[0].name);
       auto joint_limits = std::make_shared<rcf_joint_limits_interface::RcfJointLimits>(
-          limit, &(data->position), &(data->velocity), &(data->effort), &(data->position_command),
-          &(data->velocity_command), &(data->effort_command));
+          limit, &(data->position), &(data->velocity), &(data->effort), &(data->control_mode),
+          &(data->position_command), &(data->velocity_command), &(data->effort_command));
 
       data->limit_lower = limit.min_position;
       data->limit_upper = limit.max_position;
