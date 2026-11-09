@@ -27,6 +27,16 @@ hardware_interface::CallbackReturn RcfMujocoHardware::on_init(
   if (hardware_interface::SystemInterface::on_init(params) != hardware_interface::CallbackReturn::SUCCESS) {
     return hardware_interface::CallbackReturn::ERROR;
   }
+  if (info_.rw_rate == 0) {
+    RCLCPP_ERROR(get_logger(), "rw_rate is 0, cannot compute control_period");
+    return hardware_interface::CallbackReturn::ERROR;
+  }
+  control_period_ = 1.0 / static_cast<double>(info_.rw_rate);
+  if (control_period_ <= 0.0) {
+    RCLCPP_ERROR(get_logger(), "Invalid control_period: %.6f (rw_rate=%u)", control_period_, info_.rw_rate);
+    return hardware_interface::CallbackReturn::ERROR;
+  }
+  RCLCPP_INFO(get_logger(), "control_period: %.6f s (rw_rate=%u)", control_period_, info_.rw_rate);
 
   mjv_defaultCamera(&cam);
   mjv_defaultOption(&opt);
@@ -257,7 +267,7 @@ hardware_interface::return_type RcfMujocoHardware::read(const rclcpp::Time& time
 hardware_interface::return_type RcfMujocoHardware::write(const rclcpp::Time& /*time*/, const rclcpp::Duration& period) {
   const std::unique_lock<std::recursive_mutex> lock(sim_->mtx);
   for (auto& joint_limits : joint_limits_) {
-    joint_limits->enforce(period);
+    joint_limits->enforce(control_period_);
   }
   for (auto& joint : joints_) {
     if (rcf_hardware_interface::is_control_mode_value(joint->control_mode,

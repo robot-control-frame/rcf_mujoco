@@ -122,6 +122,7 @@ class RcfMujocoHardware : public hardware_interface::SystemInterface {
   std::thread physics_thread_;
   std::thread ui_thread_;
   double time_step_{0.0};
+  double control_period_;  // theoretical control period: 1 / rw_rate, must be > 0
   bool is_pause_{false};
 
   control_msgs::msg::DynamicJointState dynamic_actuator_state_msg_;
