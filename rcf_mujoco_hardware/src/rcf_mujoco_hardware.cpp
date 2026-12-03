@@ -10,7 +10,6 @@
  *******************************************************************************/
 #include "rcf_mujoco_hardware/rcf_mujoco_hardware.hpp"
 
-#include <algorithm>
 #include <ament_index_cpp/get_package_share_directory.hpp>
 #include <chrono>
 #include <cmath>
