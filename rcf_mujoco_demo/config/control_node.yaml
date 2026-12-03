@@ -1,0 +1,14 @@
+controller_manager:
+  ros__parameters:
+    # Simulation speed = update_rate x MuJoCo timestep (0.002 s): 500 x 0.002 = 1.0, i.e. real time.
+    update_rate: 500  # Hz
+
+    # Controllers spawned by bring_up.launch.py. The "type" must be declared here,
+    # otherwise the spawner fails with "The 'type' param was not defined".
+    joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+
+    # Demo controller: swings joint2_joint with a sine wave (fixed amplitude and
+    # frequency in its source code).
+    joint2_sine_controller:
+      type: rcf_mujoco_demo/SineJointController

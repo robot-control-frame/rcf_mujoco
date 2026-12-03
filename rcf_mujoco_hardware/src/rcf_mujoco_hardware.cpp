@@ -1,15 +1,31 @@
 /*******************************************************************************
  * Copyright (c) 2026/04/27, Liao Lunjia.
  * SPDX-License-Identifier: Apache-2.0
+ *
+ * This file contains code derived from the MuJoCo `simulate` viewer, which is
+ * Copyright 2021 DeepMind Technologies Limited and licensed under the Apache
+ * License, Version 2.0: `load_model()`, `diverged()` and `physics_update()`
+ * follow the corresponding code in `simulate/main.cc` / `simulate/simulate.cc`.
+ * See the NOTICE file distributed with this package.
  *******************************************************************************/
 #include "rcf_mujoco_hardware/rcf_mujoco_hardware.hpp"
 
+#include <algorithm>
+#include <ament_index_cpp/get_package_share_directory.hpp>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <future>
 #include <hardware_interface/hardware_info.hpp>
+#include <iomanip>
+#include <iostream>
 #include <memory>
 #include <rclcpp/logging.hpp>
 #include <string>
+#include <thread>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "array_safety.h"
@@ -96,11 +112,10 @@ hardware_interface::CallbackReturn RcfMujocoHardware::on_init(
   }
 
   if (!transmission_parse_.parse(transmissions_config)) {
-    RCLCPP_ERROR(get_logger(), "Parse transmissions config FAILURE");
-    return hardware_interface::CallbackReturn::ERROR;
+    return fail_after_ui_started("Parse transmissions config FAILURE");
   }
 
-  if (!setup_motors(transmissions_config)) {
+  if (!setup_motors()) {
     return fail_after_ui_started("setup_motors failed.");
   }
 
@@ -123,8 +138,6 @@ hardware_interface::CallbackReturn RcfMujocoHardware::on_init(
           dynamic_actuator_state_publisher_);
 
   clock_publisher_ = get_node()->create_publisher<rosgraph_msgs::msg::Clock>("/clock", 1);
-
-  physics_running_.store(true);
 
   return hardware_interface::CallbackReturn::SUCCESS;
 }
@@ -195,15 +208,27 @@ std::vector<hardware_interface::CommandInterface> RcfMujocoHardware::export_comm
 }
 
 hardware_interface::CallbackReturn RcfMujocoHardware::on_activate(const rclcpp_lifecycle::State& /*previous_state*/) {
-  // BEGIN: This part here is for exemplary purposes - Please do not copy to your production code
   RCLCPP_INFO(get_logger(), "RcfMujocoHardware::on_activate.");
+  physics_running_.store(true);
   return hardware_interface::CallbackReturn::SUCCESS;
 }
 
 hardware_interface::CallbackReturn RcfMujocoHardware::on_deactivate(const rclcpp_lifecycle::State& /*previous_state*/) {
-  // BEGIN: This part here is for exemplary purposes - Please do not copy to your production code
   RCLCPP_INFO(get_logger(), "RcfMujocoHardware::on_deactivate.");
-  // END: This part here is for exemplary purposes - Please do not copy to your production code
+  // Only pause physics: the viewer thread (and with it the GLFW window) stays alive, so the
+  // component can be activated again without restarting the simulation from scratch.
+  physics_running_.store(false);
+  return hardware_interface::CallbackReturn::SUCCESS;
+}
+
+hardware_interface::CallbackReturn RcfMujocoHardware::on_cleanup(const rclcpp_lifecycle::State& /*previous_state*/) {
+  RCLCPP_INFO(get_logger(), "RcfMujocoHardware::on_cleanup.");
+  stop_ui_thread();
+  return hardware_interface::CallbackReturn::SUCCESS;
+}
+
+hardware_interface::CallbackReturn RcfMujocoHardware::on_shutdown(const rclcpp_lifecycle::State& /*previous_state*/) {
+  RCLCPP_INFO(get_logger(), "RcfMujocoHardware::on_shutdown.");
   stop_ui_thread();
   return hardware_interface::CallbackReturn::SUCCESS;
 }
@@ -435,6 +460,11 @@ bool RcfMujocoHardware::setup_rendering(YAML::Node& mujoco_setup_config) {
 void RcfMujocoHardware::physics_update() {
   // lock the sim mutex
   const std::unique_lock<std::recursive_mutex> lock(sim_->mtx);
+  // While the component is inactive, the time step is not advanced: the MuJoCo viewer can still be
+  // used for inspection, but the simulation clock (and therefore /clock) is frozen.
+  if (!physics_running_.load()) {
+    return;
+  }
   // running
   if (sim_->run) {
     is_pause_ = false;
@@ -500,7 +530,7 @@ void RcfMujocoHardware::physics_update() {
   }
 }
 
-bool RcfMujocoHardware::setup_motors(YAML::Node& transmissions_config) {
+bool RcfMujocoHardware::setup_motors() {
   try {
     auto all_transmissions_info = transmission_parse_.get_transmissions();
 
@@ -657,10 +687,9 @@ bool RcfMujocoHardware::setup_imus(YAML::Node& sensors_config) {
       data->quat_id = mj_name2id(m, mjOBJ_SENSOR, data->framequat_name.c_str());
       data->gyro_id = mj_name2id(m, mjOBJ_SENSOR, data->gyro_name.c_str());
       data->accel_id = mj_name2id(m, mjOBJ_SENSOR, data->accele_name.c_str());
-      data->quat_adr = m->sensor_adr[data->quat_id];
-      data->gyro_adr = m->sensor_adr[data->gyro_id];
-      data->accel_adr = m->sensor_adr[data->accel_id];
 
+      // Check the ids before dereferencing m->sensor_adr[]: mj_name2id() returns -1 for unknown
+      // names and indexing with -1 would read out of bounds (and crash or silently corrupt data).
       if (data->quat_id < 0) {
         RCLCPP_ERROR(get_logger(), "Imu %s sensor quat_id is negative.", data->name.c_str());
         return false;
@@ -673,6 +702,10 @@ bool RcfMujocoHardware::setup_imus(YAML::Node& sensors_config) {
         RCLCPP_ERROR(get_logger(), "Imu %s sensor accel_id is negative.", data->name.c_str());
         return false;
       }
+
+      data->quat_adr = m->sensor_adr[data->quat_id];
+      data->gyro_adr = m->sensor_adr[data->gyro_id];
+      data->accel_adr = m->sensor_adr[data->accel_id];
 
       imus_.push_back(std::move(data));
     }
@@ -687,7 +720,11 @@ bool RcfMujocoHardware::setup_imus(YAML::Node& sensors_config) {
 
 bool RcfMujocoHardware::setup_ft_sensors(YAML::Node& sensors_config) {
   try {
-    auto force_torque_data = sensors_config["sensors"]["force_torque_sensors"];
+    YAML::Node force_torque_data = sensors_config["sensors"]["force_torque_sensors"];
+    if (force_torque_data.IsNull() || !force_torque_data.IsDefined() || !force_torque_data.IsMap()) {
+      n_force_torque_ = 0;
+      return true;
+    }
     n_force_torque_ = force_torque_data.size();
 
     for (auto force_torque : force_torque_data) {
@@ -711,6 +748,18 @@ bool RcfMujocoHardware::setup_ft_sensors(YAML::Node& sensors_config) {
 
       data->force_id = mj_name2id(m, mjOBJ_SENSOR, data->force_name.c_str());
       data->torque_id = mj_name2id(m, mjOBJ_SENSOR, data->torque_name.c_str());
+
+      // Validate the ids before indexing m->sensor_adr[] (mj_name2id() returns -1 for unknown names).
+      if (data->force_id < 0) {
+        RCLCPP_ERROR(get_logger(), "ForceTorque %s sensor %s not found in the MuJoCo model.", data->name.c_str(),
+                     data->force_name.c_str());
+        return false;
+      }
+      if (data->torque_id < 0) {
+        RCLCPP_ERROR(get_logger(), "ForceTorque %s sensor %s not found in the MuJoCo model.", data->name.c_str(),
+                     data->torque_name.c_str());
+        return false;
+      }
 
       data->force_adr = m->sensor_adr[data->force_id];
       data->torque_adr = m->sensor_adr[data->torque_id];

@@ -1,0 +1,165 @@
+<?xml version="1.0"?>
+<!--
+  Minimal URDF for the rcf_mujoco demo. The kinematics only need to match the MuJoCo model
+  (model/scene.xml) closely enough for the joint names to line up; the physics is computed by MuJoCo,
+  not by this URDF.
+
+  The joint and command interface names below must match what rcf_mujoco_hardware exports, otherwise
+  the resource manager refuses to activate the hardware component.
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="rcf_mujoco_demo">
+  <material name="orange">
+    <color rgba="0.85 0.45 0.2 1.0" />
+  </material>
+  <material name="blue">
+    <color rgba="0.2 0.5 0.85 1.0" />
+  </material>
+
+  <!-- base_link is the root link; it intentionally has no <inertial> element because
+       KDL (used by robot_state_publisher) does not support a root link carrying inertia.
+       The physics comes from MuJoCo anyway, this URDF only provides the kinematic tree. -->
+  <link name="base_link">
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <cylinder radius="0.06" length="0.1" />
+      </geometry>
+      <material name="orange" />
+    </visual>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <cylinder radius="0.06" length="0.1" />
+      </geometry>
+    </collision>
+  </link>
+
+  <joint name="joint1_joint" type="revolute">
+    <origin rpy="0 0 0" xyz="0 0 0.2" />
+    <parent link="base_link" />
+    <child link="link1" />
+    <axis xyz="0 1 0" />
+    <limit lower="-3.0" upper="3.0" velocity="100.0" effort="30.0" />
+    <dynamics damping="0.5" friction="0.0" />
+  </joint>
+
+  <link name="link1">
+    <inertial>
+      <mass value="0.5" />
+      <origin rpy="0 0 0" xyz="0 0 0.1" />
+      <inertia ixx="0.002" ixy="0" ixz="0" iyy="0.002" iyz="0" izz="0.0001" />
+    </inertial>
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0.1" />
+      <geometry>
+        <box size="0.05 0.05 0.2" />
+      </geometry>
+      <material name="orange" />
+    </visual>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0.1" />
+      <geometry>
+        <box size="0.05 0.05 0.2" />
+      </geometry>
+    </collision>
+  </link>
+
+  <joint name="joint2_joint" type="revolute">
+    <origin rpy="0 0 0" xyz="0 0 0.2" />
+    <parent link="link1" />
+    <child link="link2" />
+    <axis xyz="0 1 0" />
+    <limit lower="-3.0" upper="3.0" velocity="100.0" effort="30.0" />
+    <dynamics damping="0.5" friction="0.0" />
+  </joint>
+
+  <link name="link2">
+    <inertial>
+      <mass value="0.3" />
+      <origin rpy="0 0 0" xyz="0 0 0.075" />
+      <inertia ixx="0.001" ixy="0" ixz="0" iyy="0.001" iyz="0" izz="0.0001" />
+    </inertial>
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0.075" />
+      <geometry>
+        <box size="0.05 0.05 0.15" />
+      </geometry>
+      <material name="blue" />
+    </visual>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0.075" />
+      <geometry>
+        <box size="0.05 0.05 0.15" />
+      </geometry>
+    </collision>
+  </link>
+
+  <link name="body_imu">
+    <inertial>
+      <mass value="0.0001" />
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <inertia ixx="1e-10" ixy="0" ixz="0" iyy="1e-10" iyz="0" izz="1e-10" />
+    </inertial>
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <box size="0.015 0.015 0.004" />
+      </geometry>
+      <material name="orange" />
+    </visual>
+  </link>
+
+  <joint name="body_imu_joint" type="fixed">
+    <origin rpy="0 0 0" xyz="0 0 0" />
+    <parent link="base_link" />
+    <child link="body_imu" />
+  </joint>
+
+  <ros2_control name="RcfMujocoSystem" type="system">
+    <hardware>
+      <plugin>rcf_mujoco_hardware/RcfMujocoHardware</plugin>
+      <param name="mujoco_setup_config_path">$(find rcf_mujoco_demo)/config/mujoco_setup.yaml</param>
+      <param name="transmissions_config_path">$(find rcf_mujoco_demo)/config/transmissions.yaml</param>
+      <param name="sensors_config_path">$(find rcf_mujoco_demo)/config/sensors.yaml</param>
+    </hardware>
+
+    <joint name="joint1_joint">
+      <command_interface name="control_mode" />
+      <command_interface name="cmd_position" />
+      <command_interface name="cmd_velocity" />
+      <command_interface name="cmd_effort" />
+      <command_interface name="cmd_v1" />
+      <command_interface name="cmd_v2" />
+      <command_interface name="cmd_v3" />
+      <state_interface name="position" />
+      <state_interface name="velocity" />
+      <state_interface name="effort" />
+    </joint>
+
+    <joint name="joint2_joint">
+      <command_interface name="control_mode" />
+      <command_interface name="cmd_position" />
+      <command_interface name="cmd_velocity" />
+      <command_interface name="cmd_effort" />
+      <command_interface name="cmd_v1" />
+      <command_interface name="cmd_v2" />
+      <command_interface name="cmd_v3" />
+      <state_interface name="position" />
+      <state_interface name="velocity" />
+      <state_interface name="effort" />
+    </joint>
+
+    <sensor name="body_imu">
+      <state_interface name="orientation.x" />
+      <state_interface name="orientation.y" />
+      <state_interface name="orientation.z" />
+      <state_interface name="orientation.w" />
+      <state_interface name="angular_velocity.x" />
+      <state_interface name="angular_velocity.y" />
+      <state_interface name="angular_velocity.z" />
+      <state_interface name="linear_acceleration.x" />
+      <state_interface name="linear_acceleration.y" />
+      <state_interface name="linear_acceleration.z" />
+    </sensor>
+  </ros2_control>
+</robot>

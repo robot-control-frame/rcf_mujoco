@@ -1,0 +1,9 @@
+sensors:
+  imus:
+    body_imu:
+      framequat: imu_quat
+      gyro: imu_gyro
+      accelerometer: imu_accel
+  # Force/torque and GPS sensors are accepted by the configuration format, but the plugin does not
+  # implement them yet, therefore none is configured here.
+  force_torque_sensors: {}

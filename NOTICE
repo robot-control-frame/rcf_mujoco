@@ -1,0 +1,28 @@
+rcf_mujoco
+Copyright 2026 Liao Lunjia
+
+This product includes software developed by the ROS2-Control Development Team
+(ros2_control, https://github.com/ros-controls/ros2_control), licensed under the
+Apache License, Version 2.0.
+
+  rcf_mujoco/src/rcf_mujoco.cpp
+    Derived from ros2_control's controller_manager/src/ros2_control_node.cpp.
+    Copyright 2020 ROS2-Control Development Team.
+
+This product includes software developed by DeepMind Technologies Limited
+(MuJoCo, https://github.com/google-deepmind/mujoco), licensed under the Apache
+License, Version 2.0.
+
+  rcf_mujoco_hardware/src/rcf_mujoco_hardware.cpp
+    load_model(), diverged() and physics_update() are derived from
+    simulate/main.cc and simulate/simulate.cc of the MuJoCo `simulate` viewer.
+    Copyright 2021 DeepMind Technologies Limited.
+
+The MuJoCo library and the MuJoCo `simulate` sources themselves are not
+distributed with this repository; they are provided by the mujoco_vendor
+package (https://github.com/pal-robotics/mujoco_vendor) and are used through
+its exported CMake targets (mujoco::mujoco, mujoco::libmujoco_simulate and
+lodepng).
+
+The MuJoCo viewer links against GLFW (https://www.glfw.org/), distributed under
+the zlib/libpng license, and the demos use yaml-cpp (MIT).

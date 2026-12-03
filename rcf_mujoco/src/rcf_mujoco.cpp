@@ -1,17 +1,30 @@
 /*******************************************************************************
  * Copyright (c) 2026/04/27, Liao LunJia.
+ * Copyright 2020 ROS2-Control Development Team.
  * SPDX-License-Identifier: Apache-2.0
+ *
+ * This file is derived from `ros2_control_node.cpp` of the ros2_control project
+ * (https://github.com/ros-controls/ros2_control). It is reduced to the parts that
+ * are needed for a MuJoCo-only setup, see the comments in the update loop.
  *******************************************************************************/
 
+#include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <controller_manager/controller_manager.hpp>
+#include <memory>
+#include <rclcpp/executors.hpp>
+#include <rclcpp/utilities.hpp>
+#include <realtime_tools/realtime_helpers.hpp>
 #include <string>
+#include <thread>
+#include <vector>
 
 int main(int argc, char* argv[]) {
   rclcpp::init(argc, argv);
 
   std::shared_ptr<rclcpp::Executor> executor = std::make_shared<rclcpp::executors::MultiThreadedExecutor>();
   std::string manager_node_name = "controller_manager";
-  rclcpp::Clock clock(RCL_STEADY_TIME);
   rclcpp::NodeOptions cm_node_options = controller_manager::get_cm_node_options();
   std::vector<std::string> node_arguments = cm_node_options.arguments();
   for (int i = 1; i < argc; ++i) {
@@ -60,6 +73,10 @@ int main(int argc, char* argv[]) {
       const auto current_time = cm->get_trigger_clock()->now();
       cm->read(current_time, measured_period);
 
+      // The MuJoCo hardware component publishes /clock from within its read() callback, i.e. the
+      // simulation is the only source of time. Waiting for the clock to start (as the upstream
+      // ros2_control_node does) would deadlock here, therefore update()/write() are skipped until
+      // the first clock message has been received.
       if (cm->get_clock()->started()) {
         cm->update(cm->get_trigger_clock()->now(), measured_period);
         cm->write(cm->get_trigger_clock()->now(), measured_period);

@@ -59,6 +59,10 @@ class RcfMujocoHardware : public hardware_interface::SystemInterface {
 
   hardware_interface::CallbackReturn on_deactivate(const rclcpp_lifecycle::State& previous_state) override;
 
+  hardware_interface::CallbackReturn on_cleanup(const rclcpp_lifecycle::State& previous_state) override;
+
+  hardware_interface::CallbackReturn on_shutdown(const rclcpp_lifecycle::State& previous_state) override;
+
   hardware_interface::return_type read(const rclcpp::Time& time, const rclcpp::Duration& period) override;
 
   hardware_interface::return_type write(const rclcpp::Time& time, const rclcpp::Duration& period) override;
@@ -88,7 +92,7 @@ class RcfMujocoHardware : public hardware_interface::SystemInterface {
   void physics_update();
 
   // set hardware interface
-  bool setup_motors(YAML::Node& transmissions_config);
+  bool setup_motors();
   bool setup_joints_pid(YAML::Node& mujoco_setup_config);
   bool setup_imus(YAML::Node& sensors_config);
   bool setup_ft_sensors(YAML::Node& sensors_config);
@@ -107,7 +111,6 @@ class RcfMujocoHardware : public hardware_interface::SystemInterface {
   // mujoco
   std::chrono::time_point<mujoco::Simulate::Clock> syncCPU_;
   mjtNum syncSim_ = 0;
-  std::thread render_thread_;
   std::unique_ptr<mujoco::Simulate> sim_;
   mjvCamera cam;
   mjvOption opt;
@@ -117,9 +120,10 @@ class RcfMujocoHardware : public hardware_interface::SystemInterface {
   mjData* d = nullptr;
   std::string model_file_;
 
-  // Threads for rendering physics, the UI simulation, and the ROS node
+  // Physics stepping is enabled between on_activate() and on_deactivate(). The MuJoCo viewer
+  // thread itself is kept alive for the whole lifetime of the component so that a deactivate /
+  // activate cycle does not destroy and recreate the GLFW window.
   std::atomic<bool> physics_running_{false};
-  std::thread physics_thread_;
   std::thread ui_thread_;
   double time_step_{0.0};
   double control_period_;  // theoretical control period: 1 / rw_rate, must be > 0

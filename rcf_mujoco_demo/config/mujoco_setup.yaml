@@ -1,0 +1,44 @@
+model:
+  pkg: rcf_mujoco_demo
+  file: model/scene.xml
+
+rendering:
+  track_link: base_link
+  distance: 1.5
+
+# Gain scheduling of the built-in PD controller: in ControlMode::BEGIN the hardware drives each
+# joint towards `init_position` with the position PID, so the robot holds its pose without any
+# controller being loaded.
+joints_setup:
+  joint1_joint:
+    init_position: 0.0
+    pos_pid:
+      p: 50.0
+      i: 0.0
+      d: 2.0
+      i_max: 0.0
+      i_min: 0.0
+      antiwindup: false
+    vel_pid:
+      p: 5.0
+      i: 0.0
+      d: 0.0
+      i_max: 0.0
+      i_min: 0.0
+      antiwindup: false
+  joint2_joint:
+    init_position: 0.0
+    pos_pid:
+      p: 20.0
+      i: 0.0
+      d: 1.0
+      i_max: 0.0
+      i_min: 0.0
+      antiwindup: false
+    vel_pid:
+      p: 2.0
+      i: 0.0
+      d: 0.0
+      i_max: 0.0
+      i_min: 0.0
+      antiwindup: false

@@ -1,0 +1,35 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>rcf_mujoco_demo</name>
+  <version>0.0.1</version>
+  <description>
+    Self-contained MuJoCo demo for the rcf_mujoco and rcf_mujoco_hardware packages: a two-joint arm
+    simulated in MuJoCo, controlled by the rcf_mujoco plugin, visualized with robot_state_publisher.
+  </description>
+  <maintainer email="liaolunjia@gmail.com">Liao Lunjia</maintainer>
+  <license>Apache-2.0</license>
+  <url type="website">https://github.com/robot-control-frame/rcf_mujoco</url>
+  <url type="repository">https://github.com/robot-control-frame/rcf_mujoco</url>
+  <url type="bugtracker">https://github.com/robot-control-frame/rcf_mujoco/issues</url>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>controller_interface</depend>
+  <depend>pluginlib</depend>
+  <depend>rclcpp</depend>
+  <depend>rclcpp_lifecycle</depend>
+  <depend>rcf_hardware_interface</depend>
+  <exec_depend>controller_manager</exec_depend>
+  <exec_depend>joint_state_broadcaster</exec_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>rcf_mujoco</exec_depend>
+  <exec_depend>rcf_mujoco_hardware</exec_depend>
+  <exec_depend>robot_state_publisher</exec_depend>
+  <exec_depend>xacro</exec_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

@@ -4,6 +4,7 @@
  *******************************************************************************/
 #pragma once
 #include <control_toolbox/pid.hpp>
+#include <memory>
 #include <rcf_hardware_interface/control_modes.hpp>
 #include <string>
 namespace rcf_mujoco_hardware {

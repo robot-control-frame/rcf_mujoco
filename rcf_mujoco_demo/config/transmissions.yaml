@@ -1,0 +1,29 @@
+# One simple transmission per actuated joint. Actuator names refer to the MuJoCo `motor`
+# elements, joint names to the MuJoCo hinges (and to the joints of urdf/rcf_demo.urdf.xacro).
+transmissions:
+  joint1_trans:
+    type: rcf_transmission_interface/RcfSimpleTransmission
+    actuator:
+      joint1_motor:
+        mechanical_reduction: 1.0
+    joint:
+      joint1_joint:
+        offset: 0.0
+        limit:
+          lower: -3.0
+          upper: 3.0
+          velocity: 100.0
+          effort: 30.0
+  joint2_trans:
+    type: rcf_transmission_interface/RcfSimpleTransmission
+    actuator:
+      joint2_motor:
+        mechanical_reduction: 1.0
+    joint:
+      joint2_joint:
+        offset: 0.0
+        limit:
+          lower: -3.0
+          upper: 3.0
+          velocity: 100.0
+          effort: 30.0
