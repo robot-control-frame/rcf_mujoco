@@ -43,7 +43,26 @@ sudo apt install ros-jazzy-mujoco-vendor libglfw3-dev
 > `packages.ros.org` yet, so it has to be built from source for now (see below).
 
 
-## Build
+## Install (after the packages are in the ROS 2 repositories)
+
+```bash
+# Executable + hardware plugin (enough to use it with your own robot)
+sudo apt install ros-jazzy-rcf-mujoco
+
+# Demo robot (optional; pulls the two packages above plus the demo controller)
+sudo apt install ros-jazzy-rcf-mujoco-demo
+```
+
+After installing, `source /opt/ros/jazzy/setup.bash`. The demo robot needs a graphical session:
+
+```bash
+ros2 launch rcf_mujoco_demo bring_up.launch.py
+```
+
+> The packages are not in `packages.ros.org` yet, use the source build below for now. See
+> [RELEASING.md](RELEASING.md) for the release flow.
+
+## Build from source
 
 ```bash
 mkdir -p ~/ws_rcf/src
@@ -56,8 +75,8 @@ colcon build --symlink-install
 source install/setup.bash
 ```
 
-> The repository is not released into the ROS 2 package index yet, so build it from source. Once it is
-> released, `sudo apt install ros-jazzy-rcf-mujoco ros-jazzy-rcf-mujoco-hardware` will work.
+> `rcf_mujoco_demo` depends on `rcf_mujoco` and `rcf_mujoco_hardware`, both in this repository, so
+> `colcon build` builds all of them.
 
 ## Quick start
 

@@ -39,7 +39,26 @@ sudo apt install ros-jazzy-mujoco-vendor libglfw3-dev
 > `rcf_ros2` 已登记到 rosdistro（0.0.3-1），但二进制包尚未进入 `packages.ros.org`，
 > 因此目前需要从源码构建（见下文）。
 
-## 构建
+## 安装（发布到软件源后）
+
+```bash
+# 节点 + 硬件插件（接入自己的机器人只需要这些）
+sudo apt install ros-jazzy-rcf-mujoco
+
+# 示例机器人（可选，会一并带上上面两个包与示例控制器）
+sudo apt install ros-jazzy-rcf-mujoco-demo
+```
+
+安装后 `source /opt/ros/jazzy/setup.bash` 即可使用；示例机器人需要图形界面：
+
+```bash
+ros2 launch rcf_mujoco_demo bring_up.launch.py
+```
+
+> 目前尚未发布到 `packages.ros.org`，请先用下面的源码方式构建。发布脚本见
+> [RELEASING.md](RELEASING.md)。
+
+## 从源码构建
 
 ```bash
 mkdir -p ~/ws_rcf/src
@@ -52,8 +71,7 @@ colcon build --symlink-install
 source install/setup.bash
 ```
 
-> 本仓库目前尚未发布到 ROS 2 软件源，请使用源码构建。发布到 apt 后可以使用
-> `sudo apt install ros-jazzy-rcf-mujoco ros-jazzy-rcf-mujoco-hardware`。
+> `rcf_mujoco_demo` 依赖 `rcf_mujoco` 与 `rcf_mujoco_hardware`，都在本仓库里，`colcon build` 会一起编译。
 
 ## 快速开始
 

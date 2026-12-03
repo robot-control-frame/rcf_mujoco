@@ -17,6 +17,10 @@
   <depend>controller_manager</depend>
   <depend>realtime_tools</depend>
 
+  <!-- The executable is only useful together with the MuJoCo hardware plugin,
+       so installing this package also installs the plugin. -->
+  <exec_depend>rcf_mujoco_hardware</exec_depend>
+
   <export>
     <build_type>ament_cmake</build_type>
   </export>
