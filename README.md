@@ -87,7 +87,7 @@ ros2 launch rcf_mujoco_demo bring_up.launch.py
 ros2 topic echo /clock --once          # 仿真时间
 ros2 topic list | grep -E 'joint_states|dynamic_joint_states|actuator_states'
 ros2 control list_hardware_components  # 硬件组件状态
-ros2 control list_controllers          # 应为 joint_state_broadcaster 与 joint2_sine_controller active
+ros2 control list_controllers          # 应为 joint_state_broadcaster 与 sine_controller active
 ros2 run tf2_tools view_frames         # 若需要检查 TF
 ```
 
@@ -95,8 +95,8 @@ ros2 run tf2_tools view_frames         # 若需要检查 TF
 
 ### 示例控制器
 
-demo 自带一个正弦运动控制器 `joint2_sine_controller`（插件名 `rcf_mujoco_demo/SineJointController`，
-源码 [rcf_mujoco_demo/src/sine_joint_controller.cpp](rcf_mujoco_demo/src/sine_joint_controller.cpp)）。
+demo 自带一个正弦运动控制器 `sine_controller`（插件名 `rcf_mujoco_demo/SineController`，
+源码 [rcf_mujoco_demo/src/sine_controller.cpp](rcf_mujoco_demo/src/sine_controller.cpp)）。
 它用 rcf_ros2 的 `rcf_hardware_interface::JointCommandHandle` 驱动 `joint1_joint` 和 `joint2_joint`，
 每周期给两个关节各下发一次位置指令：
 
@@ -106,14 +106,14 @@ demo 自带一个正弦运动控制器 `joint2_sine_controller`（插件名 `rcf
 - 硬件的内置位置环跟踪该指令，超出 URDF / transmissions 限位时由硬件关节限位截断；
 - 控制器依赖 rcf_ros2 的 `rcf_hardware_interface`。
 
-控制器的 `type` 写在 `controller_manager.ros__parameters` 下的 `joint2_sine_controller.type`，`launch` 文件里的
+控制器的 `type` 写在 `controller_manager.ros__parameters` 下的 `sine_controller.type`，`launch` 文件里的
 `spawner` 据此加载插件。
 
 启动后两个关节一起做正弦运动（`joint2_joint` 摆幅更大），可以直接在 MuJoCo 查看器中看到。
 取消这个运动可以用：
 
 ```bash
-ros2 control set_controller_state joint2_sine_controller inactive
+ros2 control set_controller_state sine_controller inactive
 ```
 
 ## 接入自己的机器人

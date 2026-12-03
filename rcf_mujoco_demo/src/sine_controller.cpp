@@ -15,7 +15,7 @@ namespace rcf_mujoco_demo {
 ///
 /// 幅值和频率都写死在代码里：这个控制器的目的是演示怎么用 rcf_ros2 的
 /// JointCommandHandle 给关节下发位置指令，不需要做成可配置的。
-class SineJointController : public controller_interface::ControllerInterface {
+class SineController : public controller_interface::ControllerInterface {
  public:
   controller_interface::InterfaceConfiguration command_interface_configuration() const override {
     controller_interface::InterfaceConfiguration config;
@@ -76,4 +76,4 @@ class SineJointController : public controller_interface::ControllerInterface {
 
 }  // namespace rcf_mujoco_demo
 
-PLUGINLIB_EXPORT_CLASS(rcf_mujoco_demo::SineJointController, controller_interface::ControllerInterface)
+PLUGINLIB_EXPORT_CLASS(rcf_mujoco_demo::SineController, controller_interface::ControllerInterface)

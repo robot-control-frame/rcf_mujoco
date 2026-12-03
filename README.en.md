@@ -92,15 +92,15 @@ Things worth checking:
 ros2 topic echo /clock --once          # simulated time
 ros2 topic list | grep -E 'joint_states|dynamic_joint_states|actuator_states'
 ros2 control list_hardware_components  # hardware component state
-ros2 control list_controllers          # joint_state_broadcaster and joint2_sine_controller should be active
+ros2 control list_controllers          # joint_state_broadcaster and sine_controller should be active
 ```
 
 `/joint_states` should advance with the simulated time (i.e. `/clock`), not with wall time.
 
 ### Demo controller
 
-The demo ships a sine wave controller `joint2_sine_controller` (plugin `rcf_mujoco_demo/SineJointController`,
-source [rcf_mujoco_demo/src/sine_joint_controller.cpp](rcf_mujoco_demo/src/sine_joint_controller.cpp)).
+The demo ships a sine wave controller `sine_controller` (plugin `rcf_mujoco_demo/SineController`,
+source [rcf_mujoco_demo/src/sine_controller.cpp](rcf_mujoco_demo/src/sine_controller.cpp)).
 It drives `joint1_joint` and `joint2_joint` through the `rcf_hardware_interface::JointCommandHandle` of rcf_ros2
 and writes one position command per joint per cycle:
 
@@ -111,14 +111,14 @@ and writes one position command per joint per cycle:
   URDF / transmissions limits;
 - the controller depends on `rcf_hardware_interface` from rcf_ros2.
 
-The controller `type` goes under `controller_manager.ros__parameters` as `joint2_sine_controller.type`, and the
+The controller `type` goes under `controller_manager.ros__parameters` as `sine_controller.type`, and the
 `spawner` in the launch file loads the plugin from there.
 
 After launch both joints oscillate (with a larger swing on `joint2_joint`), visible in the MuJoCo viewer. To stop
 the motion:
 
 ```bash
-ros2 control set_controller_state joint2_sine_controller inactive
+ros2 control set_controller_state sine_controller inactive
 ```
 
 ## Using your own robot

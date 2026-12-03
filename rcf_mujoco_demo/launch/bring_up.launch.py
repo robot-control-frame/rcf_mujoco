@@ -68,7 +68,7 @@ def generate_launch_description():
         package="controller_manager",
         executable="spawner",
         arguments=[
-            "joint2_sine_controller",
+            "sine_controller",
             "--controller-manager",
             "/controller_manager",
             "--controller-manager-timeout",

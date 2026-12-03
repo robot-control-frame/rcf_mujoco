@@ -20,8 +20,8 @@ find_package(rclcpp REQUIRED)
 find_package(rclcpp_lifecycle REQUIRED)
 find_package(rcf_hardware_interface REQUIRED)
 
-# Demo controller: sine wave position command for one joint.
-add_library(${PROJECT_NAME}_controllers SHARED src/sine_joint_controller.cpp)
+# Demo controller: sine wave position commands for both joints.
+add_library(${PROJECT_NAME}_controllers SHARED src/sine_controller.cpp)
 ament_target_dependencies(${PROJECT_NAME}_controllers controller_interface pluginlib rclcpp rclcpp_lifecycle
                           rcf_hardware_interface)
 pluginlib_export_plugin_description_file(controller_interface plugins.xml)

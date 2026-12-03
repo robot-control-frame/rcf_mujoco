@@ -1,6 +1,6 @@
 <library path="rcf_mujoco_demo_controllers">
-  <class name="rcf_mujoco_demo/SineJointController"
-         type="rcf_mujoco_demo::SineJointController"
+  <class name="rcf_mujoco_demo/SineController"
+         type="rcf_mujoco_demo::SineController"
          base_class_type="controller_interface::ControllerInterface">
     <description>
       Demo controller: drives joint1_joint and joint2_joint with sine wave

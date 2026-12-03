@@ -8,7 +8,7 @@ controller_manager:
     joint_state_broadcaster:
       type: joint_state_broadcaster/JointStateBroadcaster
 
-    # Demo controller: swings joint2_joint with a sine wave (fixed amplitude and
-    # frequency in its source code).
-    joint2_sine_controller:
-      type: rcf_mujoco_demo/SineJointController
+    # Demo controller: swings joint1_joint and joint2_joint with sine waves (fixed
+    # amplitude and frequency in its source code).
+    sine_controller:
+      type: rcf_mujoco_demo/SineController
