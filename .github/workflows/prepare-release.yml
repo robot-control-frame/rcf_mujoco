@@ -73,9 +73,29 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "next version: $version"
 
-      - name: Push 提交与 tag
+      - name: 推送 release 分支、tag 并创建 PR
         shell: bash
+        env:
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
-          git push origin HEAD:main
-          git push origin "v${{ steps.bump.outputs.version }}"
-          echo "::notice::tag v${{ steps.bump.outputs.version }} 已推送。下一步：Releases → Draft a new release → 选这个 tag → Publish，才会真正发版"
+          version="${{ steps.bump.outputs.version }}"
+          branch="release/v${version}"
+          # main 分支已开启分支保护，只能通过 PR 合并，所以提交推到一个 release 分支上。
+          git checkout -b "$branch"
+          git push origin "$branch"
+          # tag 指向这个 release 提交，bloom-release 用 tag 作为上游版本，不受分支保护影响。
+          git push origin "v${version}"
+          # 创建（或复用）指向 main 的 PR。
+          payload="$(printf '{"title":"chore(release): v%s","head":"%s","base":"main","body":"由 prepare-release 自动创建：更新 CHANGELOG 与版本号。main 只接受 PR 合并；合并后再用 tag v%s 创建 GitHub Release。"}' "$version" "$branch" "$version")"
+          code="$(curl -sS -o /tmp/pr.json -w '%{http_code}' \
+            -X POST -H "Authorization: token ${RELEASE_TOKEN}" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/pulls" -d "$payload")"
+          if [ "$code" = "201" ]; then
+            echo "::notice::已创建 PR：$(python3 -c 'import json;print(json.load(open("/tmp/pr.json"))["html_url"])')"
+          elif [ "$code" = "422" ]; then
+            echo "::warning::$branch 已存在对应的 PR，未重复创建"
+          else
+            echo "::error::创建 PR 失败（HTTP $code）：$(cat /tmp/pr.json)"
+            exit 1
+          fi
+          echo "::notice::tag v${version} 已推送。下一步：合并该 PR，然后 Releases → Draft a new release → 选 tag v${version} → Publish，才会真正发版"
